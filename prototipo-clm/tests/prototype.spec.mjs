@@ -13,7 +13,7 @@ test('aditivo exige revisão e publicação, atualiza empresa e preserva outros 
   await expect(page.locator('h1')).toContainText('1 contrato espera');
   await page.screenshot({path:'test-results/dashboard-desktop.png',fullPage:true});
   await page.locator('.nav-item[href="#/contracts"]').click();
-  const before=await page.locator('tbody tr').allTextContents();
+  const before=await page.locator('.record-card').allTextContents();
   expect(before).toHaveLength(10);
   await page.locator('a[href="#/contract/alfa"]').first().click();
   await page.getByRole('button',{name:'Incluir aditivo de exemplo',exact:true}).click();
@@ -34,7 +34,7 @@ test('aditivo exige revisão e publicação, atualiza empresa e preserva outros 
   await page.getByRole('button',{name:'Publicar conclusão',exact:true}).click();
   await expect(page.locator('.big-notice')).toContainText('60');
   await page.locator('.nav-item[href="#/contracts"]').click();
-  const after=await page.locator('tbody tr').allTextContents();
+  const after=await page.locator('.record-card').allTextContents();
   expect(after.slice(1)).toEqual(before.slice(1));
   expect(after[0]).toContain('60 dias');
   await role(page,'client');
@@ -49,7 +49,7 @@ test('aditivo exige revisão e publicação, atualiza empresa e preserva outros 
   await page.reload();
   await page.locator('.role-switch [data-id="client"]').click();
   await page.locator('.nav-item[href="#/contracts"]').click();
-  await expect(page.locator('tbody tr').first()).toContainText('60 dias');
+  await expect(page.locator('.record-card').first()).toContainText('60 dias');
 });
 
 test('áreas de empresa ocultam notas internas e contrato de outra empresa; dúvida chega ao advogado', async ({page}) => {
@@ -62,8 +62,8 @@ test('áreas de empresa ocultam notas internas e contrato de outra empresa; dúv
   await expect(page.locator('#main')).toContainText('Contrato não disponível');
   await expect(page.locator('#main')).not.toContainText('Órbita Dados');
   await page.locator('.nav-item[href="#/sources"]').click();
-  await expect(page.locator('tbody tr').filter({hasText:'Gama Logística'})).toContainText('Em revisão');
-  await expect(page.locator('tbody tr').filter({hasText:'Gama Logística'})).not.toContainText('Lacuna documental');
+  await expect(page.locator('.record-card').filter({hasText:'Gama Logística'})).toContainText('Em revisão');
+  await expect(page.locator('.record-card').filter({hasText:'Gama Logística'})).not.toContainText('Lacuna documental');
   await page.locator('.nav-item[href="#/questions"]').click();
   await page.getByRole('button',{name:'Registrar dúvida',exact:true}).click();
   await page.getByLabel('Sua pergunta').fill('Podemos renegociar a antecedência para 45 dias?');
@@ -92,7 +92,7 @@ test('administração cadastra empresa e usuário; novo contrato não inventa re
   await page.getByLabel('Nome',{exact:true}).fill('Pessoa de Teste');
   await page.getByLabel('E-mail demonstrativo').fill('pessoa@example.test');
   await page.getByRole('button',{name:'Cadastrar usuário'}).click();
-  await expect(page.locator('tbody')).toContainText('pessoa@example.test');
+  await expect(page.locator('.record-grid')).toContainText('pessoa@example.test');
   await page.screenshot({path:'test-results/administracao.png',fullPage:true});
   await role(page,'lawyer');
   await page.getByRole('button',{name:'Novo contrato'}).click();
@@ -152,17 +152,17 @@ test('painel Klaus usa dados da carteira e calendário, gráficos e indicadores 
   await expect(page.locator('.calendar-heading')).toContainText('janeiro');
   await page.locator('[data-action="stage"][data-id="Vigente"]').click();
   await expect(page.locator('.active-filter')).toContainText('Vigente');
-  await expect(page.locator('tbody tr')).toHaveCount(10);
+  await expect(page.locator('.record-card')).toHaveCount(10);
   await page.getByRole('button',{name:'Remover filtro de etapa'}).click();
   await expect(page.locator('.active-filter')).toHaveCount(0);
   await page.locator('.nav-item[href="#/dashboard"]').click();
   await page.locator('.metric-card[data-id="published"]').click();
-  await expect(page.locator('tbody tr')).toHaveCount(9);
+  await expect(page.locator('.record-card')).toHaveCount(9);
   await page.locator('.nav-item[href="#/dashboard"]').click();
   await page.locator('.metric-card[data-id="sources"]').click();
   await expect(page.locator('h1')).toHaveText('Fontes que sustentam cada resposta.');
-  await expect(page.locator('tbody tr')).toHaveCount(10);
-  await page.locator('tbody tr').first().getByRole('button',{name:'Abrir fonte'}).click();
+  await expect(page.locator('.record-card')).toHaveCount(10);
+  await page.locator('.record-card').first().getByRole('button',{name:'Abrir fonte'}).click();
   await expect(page.locator('#modal')).toContainText('Cláusula 8');
   await page.getByRole('button',{name:'Fechar janela'}).click();
   await page.screenshot({path:'test-results/klaus-fontes.png',fullPage:true});
