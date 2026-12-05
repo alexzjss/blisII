@@ -1,5 +1,6 @@
 import { ApiError, formatDatesInText } from "./api";
 import { delay, jsonPost, makeDemoApi, readZipManifest, type DemoRole } from "./demoApi";
+import type { Preview } from "./BatchUpload";
 import type { AlertEmail, AuditEvent, ChatResult, Comparison, ContractTimeline, Deadlines, Evaluation, Evidence } from "./extensionsApi";
 import type { ContractRow } from "./PortfolioData";
 
@@ -8,7 +9,6 @@ const notice = "aviso_nao_renovacao";
 export const demoFiles = ["alfa-aditivo-1.pdf", "alfa-minuta-90.pdf", "alfa-aditivo-injecao.pdf"] as const;
 const files = demoFiles;
 type FileName = typeof files[number];
-import type { Preview } from "./BatchUpload";
 type Finding = { id: number; run_id: number; category: string; status: string; value: unknown; evidence: Evidence[]; gap_reason?: string };
 type DemoDocument = { id: number; processing_status: string; processing_error?: string; alerta_seguranca?: unknown };
 type Detail = ContractRow & { documents: DemoDocument[]; findings: Finding[] };

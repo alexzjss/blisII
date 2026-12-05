@@ -137,7 +137,7 @@ export function useVisualTour(onLogin: (user: User) => void) {
       if (loc.pathname + loc.search !== route) navRef.current(route);
       const element = await step.show(c, signal);
       if (signal.aborted) return;
-      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.motion === "reduced";
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.a11yMotion === "reduce";
       element.scrollIntoView({ block: "center", inline: "nearest", behavior: reduced ? "instant" : "smooth" });
       setTarget(element);
       update((previous) => ({ ...previous, data: snapshot(c) }));
@@ -178,7 +178,7 @@ export function useVisualTour(onLogin: (user: User) => void) {
       </div>
     </Spotlight>}
   </>;
-  return { overlay, onStart: () => setConfirm(true), previews: state?.data.previews, active: Boolean(state) };
+  return { overlay, onStart: () => setConfirm(true), previews: state?.data.previews };
 }
 
 function StartConfirmation({ start, close }: { start: () => void; close: () => void }) {
@@ -219,10 +219,11 @@ function Spotlight({ target, complete, children }: { target: HTMLElement | null;
       window.removeEventListener("resize", sync);
     };
   }, [target]);
-  const top = Boolean(rect && (rect.top + rect.height > window.innerHeight * .69 || rect.left > window.innerWidth - 400));
+  const top = Boolean(rect && rect.top + rect.height > window.innerHeight * .69);
+  const left = Boolean(rect && rect.left >= Math.min(490, window.innerWidth * .65));
   return createPortal(<div className="tour-layer">
     {!complete && rect && <div className="tour-hole" style={rect} aria-hidden="true" />}
     {(complete || !rect) && !dialog && <div className="tour-shade" aria-hidden="true" />}
-    <aside aria-labelledby="visual-tour-title" className={`tour-card card${complete ? " tour-card-end" : top ? " tour-card-top" : ""}`}>{children}</aside>
+    <aside aria-labelledby="visual-tour-title" className={`tour-card card${complete ? " tour-card-end" : `${top ? " tour-card-top" : ""}${left ? " tour-card-left" : ""}`}`}>{children}</aside>
   </div>, dialog?.isConnected ? dialog : document.body);
 }

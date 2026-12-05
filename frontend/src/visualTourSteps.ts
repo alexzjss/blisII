@@ -153,12 +153,15 @@ export const tourSteps = [
     } }),
   step({ perfil: "horizonte", rota: on("/portal"), seletor: ".global-search-dialog[open] .extension-dialog-body",
     titulo: "A busca também respeita os acessos",
-    texto: "Ao procurar CT-AUR-001 como Horizonte, nenhum contrato, trecho ou dúvida da Aurora é encontrado.",
+    texto: "A Horizonte procura CT-AUR-001, mas nenhum resultado da Aurora aparece. Sugestões de trechos, quando presentes, pertencem apenas à própria carteira.",
     async apresentar(_c, signal) {
       (await find(".global-search-trigger", signal)).click();
       fill(await find("#workspace-search", signal) as HTMLInputElement, "CT-AUR-001");
-      await waitFor(() => Array.from(document.querySelectorAll(".global-search-dialog[open] p")).find((node) =>
-        node.textContent === "Nenhum resultado encontrado.") ?? null, signal, "Busca sem resultados");
+      await waitFor(() => document.querySelector(".global-search-dialog[open] p.sr-only[role=status]"), signal, "Resultados da busca");
+      const results = Array.from(document.querySelectorAll("#workspace-search-results [role=option]"));
+      if (results.some((item) => !item.textContent?.includes("CT-HOR-001") || item.textContent.includes("CT-AUR-001"))) {
+        throw new Error("A busca retornou um item fora do contrato autorizado da Horizonte.");
+      }
     } }),
   step({ perfil: "aurora", rota: contract, seletor: ".mobile-evidence[open] .source-text, [data-rule] .source-text",
     titulo: "A Aurora vê 60 dias e a nova fonte",
