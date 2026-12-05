@@ -154,11 +154,22 @@ test("contrato de voz: MediaRecorder → STT → pergunta → TTS", { timeout: 6
       requests.push("stt");
       await route.fulfill({ json: { texto: "Qual é o prazo?" } });
     });
-    const details = "Consulte o contrato. Contrato; Término. CT-AUR-003; 14/01/2027.";
+    const details = "Consulte o contrato. Contrato; Término. CT-AUR-003; 14/01/2027. Evento; Data; Aviso. Renovação; junho; 30 dias.";
     await context.route("**/api/agent/ask", async (route) => {
       assert.equal(route.request().postDataJSON().question, "Qual é o prazo?");
       requests.push("ask");
-      await route.fulfill({ json: { answer: "**Prazo simulado.** [[fonte:1]] Consulte o contrato.\n\n| Contrato | Término |\n| --- | ---: |\n| CT-AUR-003 | 14/01/2027 [[fonte:1]] |", citations: [] } });
+      const answer = [
+        "**Prazo simulado.** [[fonte:1]] Consulte o contrato.",
+        "",
+        "| Contrato | Término |",
+        "| --- | ---: |",
+        "| CT-AUR-003 | 14/01/2027 [[fonte:1]] |",
+        "",
+        "> | Evento | Data | Aviso |",
+        "> | - | :- | --: |",
+        "> | Renovação | junho | 30 dias |",
+      ].join("\n");
+      await route.fulfill({ json: { answer, citations: [] } });
     });
     await context.route("**/api/voz/tts", async (route) => {
       const text = route.request().postDataJSON().texto;

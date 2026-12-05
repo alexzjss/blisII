@@ -103,20 +103,26 @@ export async function startRecording({ signal, onLevel, onFinish, onError }: {
 }
 
 function speakableTables(text: string) {
-  const lines = text.split(/\r?\n/);
-  const separator = /^\s*\|?\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)*\s*\|?\s*$/;
+  const lines = text.split(/\r?\n/).map((original) => {
+    const prefix = /^(?: {0,3}>[ \t]?)+/.exec(original)?.[0] ?? "";
+    return { original, content: original.slice(prefix.length), depth: prefix.replace(/[^>]/g, "").length };
+  });
+  const separator = /^\s*\|?\s*:?-+:?(?:\s*\|\s*:?-+:?)*\s*\|?\s*$/;
   const row = (line: string) => line.trim().replace(/^\||\|$/g, "")
     .split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|")).filter(Boolean).join("; ");
   const result: string[] = [];
   for (let index = 0; index < lines.length; index++) {
+    const { original, content, depth } = lines[index];
     const divider = lines[index + 1];
-    if (!lines[index].includes("|") || !divider?.includes("|") || !separator.test(divider)) {
-      result.push(lines[index]);
+    if (!content.includes("|") || divider?.depth !== depth || !divider.content.includes("|") || !separator.test(divider.content)) {
+      result.push(original);
       continue;
     }
-    const rows = [row(lines[index])];
+    const rows = [row(content)];
     index++;
-    while (lines[index + 1]?.includes("|") && lines[index + 1].trim()) rows.push(row(lines[++index]));
+    while (lines[index + 1]?.depth === depth && lines[index + 1].content.includes("|")) {
+      rows.push(row(lines[++index].content));
+    }
     result.push(rows.filter(Boolean).join(". ") + ".");
   }
   return result.join("\n");
