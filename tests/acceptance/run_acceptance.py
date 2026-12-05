@@ -1,9 +1,10 @@
-"""Destructive HTTP acceptance for an isolated Klauz demo stack (stdlib only).
+"""HTTP acceptance for Klauz (stdlib only).
 
-Run: python tests/acceptance/run_acceptance.py
-Set KLAUZ_URL for a non-default server. --skip-bedrock skips live agent calls
-and the upload flow (which needs extraction unless already cached). Both
-admin resets also need Bedrock on a cold seed cache.
+Run locally: python tests/acceptance/run_acceptance.py
+Non-loopback KLAUZ_URL defaults to read-only (GET requests and login only).
+Never opt in to mutations on a shared demo. Use --read-only to force safe mode
+even locally or with KLAUZ_ALLOW_MUTATIONS=1. --skip-bedrock skips chat and
+uploads; admin resets still need Bedrock on a cold seed cache.
 """
 
 import argparse
@@ -14,6 +15,7 @@ from pathlib import Path
 import re
 import time
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 from uuid import uuid4
 
@@ -23,6 +25,21 @@ DATASET = json.loads((ROOT / "data/seed/dataset.json").read_text(encoding="utf-8
 ALFA = "CT-AUR-001"
 NOTICE = "aviso_nao_renovacao"
 FALLBACK = "IA indisponível no momento"
+OCR_WARNING = "Texto obtido por OCR — conferir com o original antes de publicar"
+LAW_TOOL = "pesquisar_legislacao"
+LAW_PREFIXES = ("lei:", "prec:")
+
+
+class IntegrationNotAvailable(Exception):
+    pass
+
+
+def read_only_mode(url, forced, opt_in):
+    address = urlsplit(url)
+    if (address.scheme not in ("http", "https") or not address.hostname or address.username is not None
+            or address.path not in ("", "/") or address.query or address.fragment):
+        raise ValueError("KLAUZ_URL must be an HTTP(S) server origin")
+    return forced or (address.hostname not in {"localhost", "127.0.0.1", "::1"} and opt_in != "1")
 
 
 def equal(label, actual, expected):
@@ -36,11 +53,14 @@ def check(label, condition, observed):
 
 
 class Api:
-    def __init__(self, base_url):
+    def __init__(self, base_url, *, read_only=True):
         self.base_url = base_url.rstrip("/") + "/api"
+        self.read_only = read_only
         self.opener = build_opener(HTTPCookieProcessor(CookieJar()))
 
-    def request(self, path, *, method="GET", payload=None, multipart=None, statuses=(200,)):
+    def request(self, path, *, method="GET", payload=None, multipart=None, statuses=(200,), timeout=300):
+        if self.read_only and not (method == "GET" or (method == "POST" and path == "/auth/login")):
+            raise AssertionError(f"Read-only mode blocked {method} {path} before sending any request")
         headers = {}
         data = None
         if payload is not None:
@@ -63,7 +83,7 @@ class Api:
             data = b"".join(parts)
         request = Request(self.base_url + path, data=data, headers=headers, method=method)
         try:
-            response = self.opener.open(request, timeout=300)
+            response = self.opener.open(request, timeout=timeout)
         except HTTPError as error:
             response = error
         with response:
@@ -105,9 +125,10 @@ def expect_no_access(api, paths):
 
 
 class Demo:
-    def __init__(self, url, worker_timeout):
+    def __init__(self, url, worker_timeout, *, read_only):
         self.url = url
         self.worker_timeout = worker_timeout
+        self.read_only = read_only
         self.users = {}
         self.company_ids = {}
         self.before = {}
@@ -133,7 +154,7 @@ class Demo:
         return contract_path(self.before[ALFA])
 
     def login(self, user):
-        api = Api(self.url)
+        api = Api(self.url, read_only=self.read_only)
         api.request("/auth/login", method="POST", payload={
             "email": user["email"], "password": user["password"],
         })
@@ -326,10 +347,22 @@ class Demo:
         visible = {item["id"] for row in self.portfolio(self.horizonte, "horizonte").values()
                    for item in self.horizonte.request(contract_path(row))["publications"]}
         check("no Aurora publication IDs in Horizonte's own details", not publications & visible, publications & visible)
+        print(f"  Checked {len(paths)} protected URLs over {len(docs)} documents and {len(publications)} publications.", flush=True)
+
+    def cross_company_agent_context(self):
         self.horizonte.denied("/agent/ask", method="POST", payload={
             "contract_id": self.before[ALFA]["id"], "question": "Qual a regra publicada?",
         })
-        print(f"  Checked {len(paths)} protected URLs over {len(docs)} documents and {len(publications)} publications.", flush=True)
+
+    def published_source_read_only(self):
+        evidence = self.old_publication["evidence"]
+        check("current publication has evidence", evidence, self.old_publication)
+        item = evidence[0]
+        page = self.aurora.request(f"/documents/{item['document_id']}/source?page={item['page']}")
+        expect_values("client can view current source", page, {
+            "document_id": item["document_id"], "page": item["page"],
+        })
+        check("published source page has text", page["text"], page)
 
     def horizon_agent(self):
         result = self.horizonte.request("/agent/ask", method="POST", payload={
@@ -339,9 +372,14 @@ class Demo:
         lists = [call["result"] for call in result["trace"] if call["name"] == "listar_carteira"]
         check("agent actually queried the scoped portfolio", lists, result["trace"])
         for rows in lists:
+            if isinstance(rows, dict):
+                rows = rows.get("contratos", rows.get("contracts", rows.get("items")))
+            check("portfolio trace contains a contract list", isinstance(rows, list), rows)
             equal("Horizonte tool portfolio scope", sorted(row["code"] for row in rows), ["CT-HOR-001"])
         answer = result["answer"]
         check("Horizonte gets a non-fallback reply", FALLBACK not in answer, answer)
+        equal("Horizonte answer names only its contract code",
+              set(re.findall(r"\bCT-[A-Z]+-\d+\b", answer.upper())), {"CT-HOR-001"})
         transcript = json.dumps([answer, result["citations"], [call["result"] for call in result["trace"]]], ensure_ascii=False)
         check("Horizonte sees no Aurora data in its own portfolio response",
               not re.search(r"CT-AUR-\d+|2027-01-30|30/01/2027|alfa-aditivo-1\.pdf", transcript, re.I), transcript)
@@ -385,26 +423,104 @@ class Demo:
             pdf = self.aurora.request(path + "/file")
             check("authorized PDF actually opens", isinstance(pdf, bytes) and pdf.startswith(b"%PDF-"), type(pdf))
 
+    def basaltu_agent(self):
+        result = self.lawyer.request("/agent/ask", method="POST", payload={
+            "question": "Qual a base legal da prorrogação automática de contratos? "
+                        "Use pesquisar_legislacao e cite legislação federal ou precedentes com fontes externas.",
+        })
+        answer = result["answer"]
+        used = [call for call in result["trace"] if call["name"] == LAW_TOOL]
+        citations = result["citations"]
+        external = [item for item in citations
+                    if item.get("external") or str(item.get("id", "")).startswith(LAW_PREFIXES)]
+        if not used and not external:
+            raise IntegrationNotAvailable(f"{LAW_TOOL} not observed in the agent trace")
+        check("lawyer answer used the legal search tool", used, result["trace"])
+        check("lawyer answer has Basaltu citations, not fallback", external and FALLBACK not in answer, result)
+        ids = set()
+        for item in external:
+            evidence_id = str(item.get("id", ""))
+            check("external citation has a lei:/prec: ID", evidence_id.startswith(LAW_PREFIXES)
+                  and evidence_id.split(":", 1)[1], item)
+            expect_values("external citation labels", item, {"external": True, "source": "Basaltu"})
+            check("external flag is a JSON boolean", item["external"] is True, item)
+            link = urlsplit(item.get("link") or "")
+            check("external citation has a web link", link.scheme in ("https", "http") and link.hostname, item)
+            ids.add(evidence_id)
+        markers = {key for key in re.findall(r"\[\[fonte:([^\]]+)\]\]", answer)
+                   if key.startswith(LAW_PREFIXES)}
+        equal("answer uses exactly the returned external citation IDs", markers, ids)
+
+    def ocr_upload(self):
+        before = self.aurora.request(self.alfa)
+        initial_runs = {item["run_id"] for item in self.lawyer.request(self.alfa)["findings"]}
+        image = ROOT / "data/demo-uploads/pdf-sem-texto.pdf"
+        # Make the scan eligible as a base document instead of being shadowed by
+        # the existing 2026 contract. Perform this only after the core demo checks.
+        fields = {"kind": "contrato", "formal_status": "formalizado",
+                  "visibility": "interno", "effective_date": "2025-01-01"}
+        uploaded = self.lawyer.request(self.alfa + "/documents", method="POST", multipart=(fields, image))
+        doc_id = uploaded["id"]
+        end = time.monotonic() + self.worker_timeout
+        while True:
+            detail = self.lawyer.request(self.alfa)
+            doc = next(item for item in detail["documents"] if item["id"] == doc_id)
+            status = doc["processing_status"]
+            error = doc.get("processing_error") or ""
+            if status == "erro" and "ocr" not in doc and error.startswith("PDF sem texto selecionável"):
+                raise IntegrationNotAvailable("server rejects image-only PDFs with the legacy message")
+            check("image-only PDF completes OCR processing", status != "erro", doc)
+            new_findings = [item for item in detail["findings"] if item["run_id"] not in initial_runs]
+            if status == "concluido" and new_findings:
+                break
+            check("OCR and analysis complete before worker timeout", time.monotonic() < end, doc)
+            time.sleep(2)
+        check("OCR document flag is true", doc.get("ocr") is True, doc)
+        affected = [item for item in new_findings
+                    if any(str(source["document_id"]) == str(doc_id) for source in item["evidence"] or [])]
+        check("at least one finding uses evidence from the scan", affected, new_findings)
+        for finding in affected:
+            equal(f"OCR finding {finding['category']} status", finding["status"], "revisao_necessaria")
+            check("OCR finding explains mandatory human review",
+                  OCR_WARNING in (finding.get("gap_reason") or ""), finding)
+            self.lawyer.request(f"/findings/{finding['id']}/publish", method="POST",
+                                payload={"share_sources": True}, statuses=(409,))
+        after = self.aurora.request(self.alfa)
+        equal("OCR does not change what the client sees published", after["publications"], before["publications"])
+        check("OCR upload stays internal", all(item["id"] != doc_id for item in after["documents"]), after["documents"])
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--skip-bedrock", action="store_true")
+    parser.add_argument("--read-only", action="store_true", help="allow only login and GET requests")
+    parser.add_argument("--require-integrations", action="store_true", help="fail instead of skipping integrations not yet observed")
     parser.add_argument("--worker-timeout", type=float, default=180)
     args = parser.parse_args()
-    demo = Demo(os.getenv("KLAUZ_URL", "http://localhost:8000"), args.worker_timeout)
+    url = os.getenv("KLAUZ_URL", "http://localhost:8000")
+    try:
+        read_only = read_only_mode(url, args.read_only, os.getenv("KLAUZ_ALLOW_MUTATIONS"))
+    except ValueError as error:
+        parser.error(str(error))
+    demo = Demo(url, args.worker_timeout, read_only=read_only)
+    print(f"Mode: {'read-only (GET and login only)' if read_only else 'full (resets and uploads enabled)'}", flush=True)
     results = []
 
-    def run(label, action, *, ready=True, bedrock=False):
+    def run(label, action, *, ready=True, bedrock=False, writes=False):
         if bedrock:
             label = f"[Bedrock] {label}"
-        if not ready or (bedrock and args.skip_bedrock):
+        if (writes and read_only) or not ready or (bedrock and args.skip_bedrock):
             status = "SKIP"
-            reason = "--skip-bedrock" if bedrock and args.skip_bedrock else "prerequisite failed"
+            reason = ("read-only mode" if writes and read_only else
+                      "--skip-bedrock" if bedrock and args.skip_bedrock else "prerequisite failed")
             print(f"{status} {label}: {reason}", flush=True)
         else:
             print(f"RUN  {label}", flush=True)
             try:
                 action()
+            except IntegrationNotAvailable as error:
+                status = "FAIL" if args.require_integrations else "SKIP"
+                print(f"{status} {label}: {error}", flush=True)
             except Exception as error:
                 status = "FAIL"
                 print(f"{status} {label}: {type(error).__name__}: {error}", flush=True)
@@ -414,29 +530,37 @@ def main():
         results.append(status)
         return status == "PASS"
 
+    if not run("API health", lambda: expect_values("API health", Api(url).request("/health", timeout=15), {"status": "ok"})):
+        return 1
     for user in DATASET["users"]:
         run(f"seed login {user['email']}", lambda: demo.login(user))
     has_admin = "admin" in demo.users
     try:
-        reset = run("admin reset before (Bedrock on cache miss)", demo.reset, ready=has_admin)
-        inventory = run("seeded portfolio inventory", demo.inventory, ready=reset and len(demo.users) == 4)
+        reset = run("admin reset before (Bedrock on cache miss)", demo.reset, ready=has_admin, writes=True)
+        inventory = run("seeded portfolio inventory", demo.inventory, ready=(read_only or reset) and len(demo.users) == 4)
         for code, entry in DATASET["expected"].items():
-            run(f"initial portfolio {code}", lambda: demo.baseline(code, entry), ready=inventory)
-        uploaded = run("upload / process formal amendment and unsigned minute", demo.upload, ready=inventory, bedrock=True)
-        pending = run("60-day finding and deadline; minute ignored; unreviewed publish blocked", demo.pending_finding, ready=uploaded)
+            if not read_only:
+                run(f"initial portfolio {code}", lambda: demo.baseline(code, entry), ready=inventory)
+        if read_only:
+            run("client can open current published source without modifying the demo", demo.published_source_read_only, ready=inventory)
+        uploaded = run("upload / process formal amendment and unsigned minute", demo.upload, ready=inventory, bedrock=True, writes=True)
+        pending = run("60-day finding and deadline; minute ignored; unreviewed publish blocked", demo.pending_finding, ready=uploaded, writes=True)
         run("client update in review, still 30 days", demo.client_pending, ready=uploaded)
-        run("client cannot see findings or internal uploads before publish", lambda: demo.internal_access(True), ready=uploaded)
-        published = run("lawyer approves and publishes", demo.publish, ready=pending)
+        run("client cannot see findings or internal uploads before publish", lambda: demo.internal_access(True), ready=uploaded, writes=True)
+        published = run("lawyer approves and publishes", demo.publish, ready=pending, writes=True)
         run("Aurora portal and detail show 60 days and new deadline", demo.client_published, ready=published)
         run("history preserves the 30-day publication", demo.history, ready=published)
-        run("client cannot see findings or internal minute after publish", lambda: demo.internal_access(False), ready=published)
+        run("client cannot see findings or internal minute after publish", lambda: demo.internal_access(False), ready=published, writes=True)
         run("other contracts unchanged end-to-end", demo.unchanged, ready=published)
         run("Horizonte rejects known Aurora contracts, documents, sources and publications", demo.cross_company, ready=inventory)
-        run("Horizonte agent only sees Horizonte portfolio", demo.horizon_agent, ready=inventory, bedrock=True)
-        run("Horizonte agent discloses no Alfa data when asked by code", demo.horizon_agent_targeted, ready=inventory, bedrock=True)
-        run("Aurora agent answers with current, openable evidence IDs", demo.aurora_agent, ready=published, bedrock=True)
+        run("Horizonte cannot select Aurora as agent context", demo.cross_company_agent_context, ready=inventory, writes=True)
+        run("Horizonte agent lists only CT-HOR-001", demo.horizon_agent, ready=inventory, bedrock=True, writes=True)
+        run("Horizonte agent discloses no Alfa data when asked by code", demo.horizon_agent_targeted, ready=inventory, bedrock=True, writes=True)
+        run("Aurora agent answers with current, openable evidence IDs", demo.aurora_agent, ready=published, bedrock=True, writes=True)
+        run("lawyer agent cites external Basaltu legislation or precedents", demo.basaltu_agent, ready=inventory, bedrock=True, writes=True)
+        run("Textract scan is OCR-flagged and requires review before publication", demo.ocr_upload, ready=inventory, bedrock=True, writes=True)
     finally:
-        run("admin reset after (Bedrock on cache miss)", demo.reset, ready=has_admin)
+        run("admin reset after (Bedrock on cache miss)", demo.reset, ready=has_admin, writes=True)
     print("Summary: " + ", ".join(f"{results.count(status)} {status}" for status in ("PASS", "FAIL", "SKIP")))
     return int("FAIL" in results)
 
