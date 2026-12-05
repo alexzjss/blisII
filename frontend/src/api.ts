@@ -1,10 +1,16 @@
+export class ApiError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
   const response = await fetch(`/api${path}`, { ...init, headers, credentials: "same-origin" });
   if (!response.ok) {
     const message = await response.json().catch(() => ({}));
-    throw new Error(typeof message.detail === "string" ? message.detail : "Não foi possível concluir esta ação.");
+    throw new ApiError(response.status, typeof message.detail === "string" ? message.detail : "Não foi possível concluir esta ação.");
   }
   if (response.status === 204) return undefined as T;
   return response.json();
