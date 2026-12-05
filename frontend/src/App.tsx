@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle, ArrowLeft, ArrowRight, Building2, CalendarClock, Check, CheckCircle2,
   ChevronRight, CircleHelp, Clock3, Download, ExternalLink, FileCheck2, FileText, LoaderCircle, ScanLine,
-  BookOpen, House, LogOut, MessageSquareText, Moon, RotateCcw, Scale, Send, Settings, ShieldCheck, Sparkles, Sun, UploadCloud, X,
+  BookOpen, House, LogOut, MessageSquareText, Moon, Play, RotateCcw, Scale, Send, Settings, ShieldCheck, Sparkles, Sun, UploadCloud, X,
 } from "lucide-react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, categoryNames, moneyDate } from "./api";
@@ -31,6 +31,7 @@ import GlobalSearch from "./GlobalSearch";
 import { CalendarExport, McpPanel } from "./WorkspaceTools";
 import DataExport, { ExportDataLink } from "./DataExport";
 import WorkspaceLibrary from "./WorkspaceLibrary";
+import GuidedDemo from "./GuidedDemo";
 import MobileNavigation from "./MobileNavigation";
 import MobileEvidence, { useMobileKeyboard } from "./MobileEvidence";
 import AccessibilityPanel, { RouteHeadingFocus } from "./AccessibilityPanel";
@@ -79,6 +80,7 @@ function App() {
   });
   if (session.isLoading) return <LoadingState />;
   if (signedOut || !session.data) {
+    if (location.pathname === "/demo-guiada") return <GuidedDemo standalone />;
     return location.pathname === "/login"
       ? <LoginPage onLogin={(user) => {
         queryClient.setQueryData(["me"], user);
@@ -107,6 +109,7 @@ function App() {
           <Route path="/fontes" element={session.data.role !== "cliente" ? <WorkspaceLibrary user={session.data} mode="sources" /> : <Navigate to="/portal" replace />} />
           <Route path="/envio-em-lote" element={session.data.role !== "cliente" ? <BatchUpload user={session.data} /> : <Navigate to="/portal" replace />} />
           <Route path="/exportar-dados" element={<DataExport key={location.search} user={session.data} />} />
+          <Route path="/demo-guiada" element={session.data.role !== "cliente" ? <GuidedDemo /> : <Navigate to="/portal" replace />} />
           <Route path="/como-decide" element={session.data.role === "advogado" ? <DecisionPipeline /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/portal" element={session.data.role === "cliente" ? <PortalPage user={session.data} /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/admin" element={session.data.role === "admin" ? <AdminPage /> : <Navigate to={landing(session.data)} replace />} />
@@ -142,6 +145,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> 
     { to: "/duvidas", label: client ? "Minhas dúvidas" : "Dúvidas", icon: MessageSquareText, count: open, tab: client ? "Dúvidas" : undefined },
     ...(!client ? [{ to: "/auditoria", label: "Auditoria", icon: Clock3 }, { to: "/qualidade", label: "Qualidade", icon: FileCheck2 }] : []),
     ...(!client && !admin ? [{ to: "/como-decide", label: "Como o Klauz decide", icon: Scale }] : []),
+    ...(!client ? [{ to: "/demo-guiada", label: "Demo guiada", icon: Play }] : []),
     ...(admin ? [{ to: "/admin", label: "Administração", icon: Settings }] : []),
     { to: "/exportar-dados", label: "Exportar dados", icon: Download },
     { to: "/chat", label: "Perguntar ao Klauz", icon: Sparkles, tab: "Chat" },
@@ -250,6 +254,7 @@ function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
                 <ChevronRight className="demo-chevron" size={14} aria-hidden="true" />
               </button>)}
             </div>
+            <Link to="/demo-guiada" className="breadcrumb"><Play size={14} /> Abrir demo guiada</Link>
           </section>
           <div className="login-fields">
             <div className="field"><label htmlFor="email">E-mail</label><input id="email" className="input" type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
