@@ -31,6 +31,7 @@ class Supplier(Base):
     __tablename__ = "suppliers"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(180), unique=True)
+    cnpj: Mapped[str | None] = mapped_column(String(32))
 
 
 class Contract(Base):

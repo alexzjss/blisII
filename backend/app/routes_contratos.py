@@ -75,6 +75,31 @@ def _flush_contract(db, contract):
         raise HTTPException(status_code=409, detail="Código já utilizado nesta empresa.") from exc
 
 
+async def create_contract_record(db, user, company, *, code=None, title=None, supplier=None,
+                                 start_date=None, end_date=None, file=None, kind="contrato",
+                                 formal_status="formalizado", effective_date=None,
+                                 visibility="compartilhado"):
+    db.query(Company.id).filter_by(id=company.id).with_for_update().one()
+    start_end = {"start_date": start_date, "end_date": end_date}
+    pending = [key for key, value in {"title": title, "supplier": supplier, **start_end}.items() if not value]
+    supplier_row = supplier_by_name(db, supplier)
+    contract = Contract(
+        company_id=company.id, code=code or _next_code(db, company), title=title or None,
+        supplier_id=supplier_row.id if supplier_row else None, **start_end,
+        stage="vigente" if file else "cadastro",
+        metadata_pending=pending if file else None,
+        date_overrides=[key for key, value in start_end.items() if value],
+    )
+    db.add(contract)
+    _flush_contract(db, contract)
+    document = None
+    if file:
+        document = await enqueue_upload(db, user, contract, file, kind, formal_status, effective_date,
+                                        visibility, populate_contract=True)
+    _audit(db, user, "contract", contract.id, "contrato_criado", _metadata(db, contract))
+    return contract, document
+
+
 def contratos_router(contract_detail):
     router = APIRouter(prefix="/api")
 
@@ -91,23 +116,10 @@ def contratos_router(contract_detail):
         user: User = Depends(editors),
     ):
         company = visible_company(db, user, company_id)
-        db.query(Company.id).filter_by(id=company.id).with_for_update().one()
-        start_end = {"start_date": start_date, "end_date": end_date}
-        pending = [key for key, value in {"title": title, "supplier": supplier, **start_end}.items() if not value]
-        supplier_row = supplier_by_name(db, supplier)
-        contract = Contract(
-            company_id=company.id, code=code or _next_code(db, company), title=title or None,
-            supplier_id=supplier_row.id if supplier_row else None, **start_end,
-            stage="vigente" if file else "cadastro",
-            metadata_pending=pending if file else None,
-            date_overrides=[key for key, value in start_end.items() if value],
+        contract, _ = await create_contract_record(
+            db, user, company, code=code, title=title, supplier=supplier, start_date=start_date,
+            end_date=end_date, file=file,
         )
-        db.add(contract)
-        _flush_contract(db, contract)
-        if file:
-            await enqueue_upload(db, user, contract, file, "contrato", "formalizado", None,
-                                 "compartilhado", populate_contract=True)
-        _audit(db, user, "contract", contract.id, "contrato_criado", _metadata(db, contract))
         db.commit()
         return contract_detail(contract.id, db=db, user=user)
 

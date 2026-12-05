@@ -82,9 +82,13 @@ def _tool_input(response, expected_name):
     raise ValueError("A resposta do Bedrock não incluiu o registro de fatos esperado.")
 
 
-def _call_extractor(chunks):
+def bedrock_client():
     import boto3
 
+    return boto3.client("bedrock-runtime", region_name=os.getenv("AWS_REGION", "us-east-1"))
+
+
+def _call_extractor(chunks):
     prompt_path = os.path.join(os.path.dirname(__file__), "prompts", "extract.md")
     schema_path = os.path.join(os.path.dirname(__file__), "prompts", "extract_schema.json")
     with open(prompt_path, encoding="utf-8") as prompt_file:
@@ -95,7 +99,7 @@ def _call_extractor(chunks):
     body = "\n\n".join(
         f"[Página {chunk['page']} — {chunk['clause_ref']}]\n{chunk['text']}" for chunk in chunks
     )
-    client = boto3.client("bedrock-runtime", region_name=os.getenv("AWS_REGION", "us-east-1"))
+    client = bedrock_client()
     request = {
         "modelId": MODEL_ID,
         "system": [{"text": prompt}],

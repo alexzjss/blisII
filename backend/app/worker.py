@@ -11,8 +11,10 @@ from pypdf import PdfReader, PdfWriter
 from sqlalchemy import func
 
 from .analysis import prepare_findings
+from .classification_cache import purge_expired_uploads
 from .contract_metadata import populate_metadata
 from .db import SessionLocal
+from .document_upload import MAX_PDF_BYTES, MAX_PDF_PAGES
 from .extraction import extract_and_save
 from .models import (
     AnalysisRun,
@@ -139,10 +141,12 @@ def _analyze_contract(db, contract, model_id=None, usage=None):
 
 
 def extract_document_pages(content, textract_client=None):
-    reader = PdfReader(io.BytesIO(content))
-    pages = [page.extract_text() or "" for page in reader.pages]
-    if len(pages) > 50 or len(content) > 10 * 1024 * 1024:
+    if len(content) > MAX_PDF_BYTES:
         raise ValueError("PDF acima do limite de tamanho ou páginas.")
+    reader = PdfReader(io.BytesIO(content))
+    if len(reader.pages) > MAX_PDF_PAGES:
+        raise ValueError("PDF acima do limite de tamanho ou páginas.")
+    pages = [page.extract_text() or "" for page in reader.pages]
     if any(text.strip() for text in pages):
         if sum(len(text.strip()) for text in pages) < 200:
             raise ValueError(NO_TEXT_ERROR)
@@ -259,7 +263,14 @@ def requeue_stale():
 
 def worker_loop(interval=2):
     requeue_stale()
+    next_purge = 0
     while not _stop.is_set():
+        if time.monotonic() >= next_purge:
+            try:
+                purge_expired_uploads()
+            except OSError:
+                logger.exception("Falha ao limpar PDFs expirados da classificação")
+            next_purge = time.monotonic() + 60
         db = SessionLocal()
         try:
             document = (

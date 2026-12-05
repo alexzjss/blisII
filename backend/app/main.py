@@ -39,6 +39,7 @@ from .security import (
     visible_company,
 )
 from .routes_contratos import contratos_router, get_contract
+from .routes_documentos import router as documents_router
 from .storage import storage_backend
 
 
@@ -542,6 +543,7 @@ def create_app(start_worker=True, initialize_db=True):
 
     api.include_router(__import__(f"{__package__}.routes_avaliacao", fromlist=["router"]).router)
     api.include_router(contratos_router(contract_detail))
+    api.include_router(documents_router)
     api.include_router(routes_ics_busca.router)
     api.include_router(mcp_server.router)
     mcp_holder["mcp"] = mcp_server.mount_mcp_server(api)
