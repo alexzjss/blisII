@@ -17,7 +17,7 @@ type ContractRow = {
   deadline?: string | null; rules: Record<string, Rule> & { atualizacao_em_revisao: boolean; alterado: boolean };
 };
 type Publisher = string | { name?: string } | null;
-type Publication = { id: number; category: string; value: any; status: string; published_at?: string | null; publisher?: Publisher; published_by?: Publisher | number };
+type Publication = { id: number; category: string; value: any; status: string; published_at?: string | null; published_by_name?: string | null; publisher?: Publisher; published_by?: Publisher | number };
 type ExternalCitation = { id: string; external?: true; source?: string; link?: string };
 type Citation = Evidence | ExternalCitation;
 type ToolCall = { name: string; args: Record<string, unknown>; result: unknown };
@@ -654,7 +654,7 @@ function HistoryPanel({ contractId, publications, isClient }: { contractId: stri
     {versions.map((item, index) => {
       const previous = versions.slice(index + 1).find((version) => version.category === item.category);
       const format = (value: any) => (item.category === "aviso_nao_renovacao" ? noticeText(value) : formatRule(item.category, value)) || "Valor não identificado";
-      const author = item.publisher ?? item.published_by;
+      const author = item.published_by_name ?? item.publisher ?? item.published_by;
       const publisher = typeof author === "string" ? author : typeof author === "object" ? author?.name : undefined;
       return <div className="timeline-item" key={item.id}>
         <div><div className="strong">{categoryNames[item.category]}</div>
