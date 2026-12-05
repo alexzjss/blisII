@@ -29,7 +29,7 @@ export function makeDemoApi(signal: AbortSignal) {
     if (previous) return previous;
     const login = await request("/api/auth/login", jsonPost({ email: emails[role], password: "klauz2026" }));
     const body = await login.json();
-    const token = body.token || body.access_token;
+    const token = body.access_token || body.token;
     if (typeof token !== "string" || !token.trim()) throw new Error("Login da demo não retornou token");
     tokens.set(role, token);
     return token;
