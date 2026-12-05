@@ -22,9 +22,12 @@ export default function WorkspaceLibrary({ user, mode }: { user: User; mode: "re
     queryFn: () => api<{ publications: Parameters<typeof hasCurrentPublication>[1] }>(`/contracts/${row.id}`),
   })) });
   const publicationsByContract = new Map(reviewed.map((row, index) => [row.id, details[index].data?.publications]));
+  const rowsById = new Map(rows.map((row) => [row.id, row]));
   const published = (activity.data ?? []).flatMap((event) => {
-    const row = rows.find((item) => item.code === event.contrato);
-    return event.tipo === "publicacao" && row ? [{ event, row }] : [];
+    const { contract_id, company_id } = event.detalhes;
+    if (event.tipo !== "publicacao" || typeof contract_id !== "number") return [];
+    const row = rowsById.get(contract_id);
+    return row && (company_id == null || row.company_id === company_id) ? [{ event, row }] : [];
   });
   const pending = rows.flatMap((row) => {
     const names = Object.entries(categoryNames).flatMap(([key, label]) => {
