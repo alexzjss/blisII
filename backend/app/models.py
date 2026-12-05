@@ -189,6 +189,9 @@ class Question(Base):
     answered_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
     from_chat: Mapped[bool] = mapped_column(Boolean, default=False)
     chat_context_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    evidence_json: Mapped[list] = mapped_column(JSON, default=list)
+    agent_trace_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class AgentTrace(Base):
