@@ -383,7 +383,8 @@ def create_app(start_worker=True, initialize_db=True):
         justification = str(payload.get("justification", "")).strip()
         if not justification:
             raise HTTPException(status_code=400, detail="Informe a justificativa da revisão.")
-        if decision == "confirmar" and finding.status == "revisao_necessaria":
+        requires_correction = finding.status == "revisao_necessaria" or bool(finding.gap_reason)
+        if decision == "confirmar" and requires_correction:
             raise HTTPException(status_code=409, detail="Corrija a lacuna antes de confirmar.")
         if decision == "corrigir" and payload.get("new_value") is None:
             raise HTTPException(status_code=400, detail="Informe o valor corrigido.")
@@ -392,8 +393,11 @@ def create_app(start_worker=True, initialize_db=True):
                       old_value_json=finding.value_json, new_value_json=new_value,
                       justification=justification, reviewer_id=user.id))
         if decision == "manter_pendente":
-            finding.status = "aguardando_revisao"
+            finding.status = "revisao_necessaria" if requires_correction else "aguardando_revisao"
         else:
+            if decision == "corrigir" and new_value != finding.value_json:
+                finding.calculation_json = None
+                finding.linked_publication_id = None
             finding.value_json = new_value
             finding.status = "revisado"
             if decision == "corrigir":
@@ -405,9 +409,9 @@ def create_app(start_worker=True, initialize_db=True):
         return {"id": finding.id, "status": finding.status, "value": finding.value_json}
 
     def publish_finding(db, user, finding, share_sources):
+        get_contract(db, user, finding.contract_id)
         if finding.status != "revisado" or finding.gap_reason:
             raise HTTPException(status_code=409, detail="Revise o achado antes de publicar.")
-        get_contract(db, user, finding.contract_id)
         latest_run = db.query(AnalysisRun).filter_by(contract_id=finding.contract_id).order_by(
             AnalysisRun.seq.desc()
         ).first()
