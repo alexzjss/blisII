@@ -1,4 +1,3 @@
-import hashlib
 import io
 import os
 from datetime import date, datetime, timezone
@@ -7,11 +6,11 @@ from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
-from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
 from . import agent, routes_recursos
 from .db import create_tables, get_db
+from .document_upload import enqueue_upload
 from .extraction import quote_range
 from .models import (
     AnalysisRun,
@@ -28,14 +27,17 @@ from .models import (
     User,
 )
 from .security import (
+    archived_document_ids,
     assigned_company_ids,
     create_token,
+    exclude_archived_sources,
     get_current_user,
     hash_password,
     require_role,
     verify_password,
     visible_company,
 )
+from .routes_contratos import contratos_router, get_contract
 from .storage import storage_backend
 
 
@@ -57,14 +59,10 @@ def create_app(start_worker=True, initialize_db=True):
 
         stop_worker()
 
-    def get_contract(db, user, contract_id):
-        contract = db.query(Contract).filter_by(id=contract_id).first()
-        if not contract or contract.company_id not in assigned_company_ids(db, user):
-            raise HTTPException(status_code=404, detail="Recurso não encontrado.")
-        return contract
-
     def get_document(db, user, document_id, source=False):
-        document = db.query(Document).filter_by(id=document_id).first()
+        document = db.query(Document).join(Contract).filter(
+            Document.id == document_id, Document.archived_at.is_(None), Contract.archived_at.is_(None)
+        ).first()
         if not document:
             raise HTTPException(status_code=404, detail="Recurso não encontrado.")
         if user.role == "cliente":
@@ -104,7 +102,7 @@ def create_app(start_worker=True, initialize_db=True):
             "category": publication.category,
             "value": publication.value_json,
             "status": publication.status,
-            "evidence": publication.evidence_json,
+            "evidence": exclude_archived_sources(publication.evidence_json, archived_document_ids(db, publication.contract_id)),
             "calculation": publication.calculation_json,
             "published_at": publication.published_at.isoformat() if publication.published_at else None,
             "published_by_name": publisher.name if publisher else None,
@@ -122,6 +120,7 @@ def create_app(start_worker=True, initialize_db=True):
             ).all()
         } if latest_run else {}
         rules = {}
+        archived = archived_document_ids(db, contract.id)
         for category in ("renovacao", "aviso_nao_renovacao", "vigencia", "rescisao",
                          "limitacao_responsabilidade"):
             publication = publications.get(category)
@@ -129,7 +128,7 @@ def create_app(start_worker=True, initialize_db=True):
             selected = finding if user.role in ("advogado", "admin") and finding else publication
             value = selected.value_json if selected else None
             status = selected.status if selected else "sem_publicacao"
-            evidence = selected.evidence_json if selected else []
+            evidence = exclude_archived_sources(selected.evidence_json, archived) if selected else []
             rules[category] = {
                 "value": value,
                 "status": status,
@@ -210,15 +209,16 @@ def create_app(start_worker=True, initialize_db=True):
     def company_contracts(company_id: int, db: Session = Depends(get_db),
                           user: User = Depends(get_current_user)):
         visible_company(db, user, company_id)
-        rows = db.query(Contract).filter_by(company_id=company_id).order_by(Contract.code).all()
+        rows = db.query(Contract).filter_by(company_id=company_id, archived_at=None).order_by(Contract.code).all()
         return [portfolio_row(db, row, user) for row in rows]
 
     @api.get("/api/contracts/{contract_id}")
     def contract_detail(contract_id: int, db: Session = Depends(get_db),
                         user: User = Depends(get_current_user)):
         contract = get_contract(db, user, contract_id)
+        archived = archived_document_ids(db, contract.id)
         row = portfolio_row(db, contract, user)
-        documents = db.query(Document).filter_by(contract_id=contract_id).order_by(
+        documents = db.query(Document).filter_by(contract_id=contract_id, archived_at=None).order_by(
             Document.uploaded_at.desc()
         ).all()
         if user.role == "cliente":
@@ -234,7 +234,8 @@ def create_app(start_worker=True, initialize_db=True):
             run_ids = [run.id for run in runs]
             findings = [{
                 "id": f.id, "category": f.category, "value": f.value_json, "status": f.status,
-                "gap_reason": f.gap_reason, "evidence": f.evidence_json, "ignored": f.ignored_json,
+                "gap_reason": f.gap_reason, "evidence": exclude_archived_sources(f.evidence_json, archived),
+                "ignored": exclude_archived_sources(f.ignored_json, archived),
                 "run_id": f.run_id,
             } for f in db.query(Finding).filter(Finding.run_id.in_(run_ids)).order_by(Finding.id.desc()).all()] if run_ids else []
             publications = [
@@ -263,46 +264,13 @@ def create_app(start_worker=True, initialize_db=True):
                               db: Session = Depends(get_db),
                               user: User = Depends(require_role("advogado"))):
         contract = get_contract(db, user, contract_id)
-        filename = Path(file.filename or "documento.pdf").name
-        content = await file.read()
-        if not filename.lower().endswith(".pdf") or file.content_type not in (
-            "application/pdf", "application/octet-stream", None
-        ):
-            raise HTTPException(status_code=400, detail="Envie um arquivo PDF.")
         if kind not in ("contrato", "aditivo", "minuta"):
             raise HTTPException(status_code=400, detail="Tipo de documento inválido.")
         try:
             parsed_effective_date = date.fromisoformat(effective_date) if effective_date else None
         except ValueError:
             raise HTTPException(status_code=400, detail="Data de vigência inválida.")
-        sha = hashlib.sha256(content).hexdigest()
-        key = f"companies/{contract.company_id}/contracts/{contract.id}/{sha}.pdf"
-        storage_backend().put(key, content)
-        try:
-            reader = PdfReader(io.BytesIO(content))
-            pages = len(reader.pages)
-            extracted_text = [page.extract_text() or "" for page in reader.pages]
-            total_chars = sum(len(text.strip()) for text in extracted_text)
-        except Exception:
-            pages, extracted_text, total_chars = 0, [], 0
-        invalid_reason = None
-        if len(content) > 10 * 1024 * 1024 or pages > 50:
-            invalid_reason = "PDF acima do limite de 10 MB ou 50 páginas."
-        elif pages == 0 or 0 < total_chars < 200:
-            invalid_reason = "PDF sem texto selecionável — envie um PDF com texto ou cadastre manualmente"
-        doc = Document(
-            contract_id=contract.id, company_id=contract.company_id, kind=kind,
-            title=filename, formal_status=formal_status,
-            effective_date=parsed_effective_date,
-            sha256=sha, storage_key=key, filename=filename, pages=pages,
-            visibility=visibility if visibility in ("interno", "compartilhado") else "interno",
-            uploaded_by=user.id, processing_status="erro" if invalid_reason else "pendente",
-            processing_error=invalid_reason,
-        )
-        db.add(doc)
-        db.flush()
-        db.add(AuditEvent(entity="document", entity_id=doc.id, action="uploaded",
-                          actor_id=user.id, data_json={"filename": filename, "contract_id": contract.id}))
+        doc = await enqueue_upload(db, user, contract, file, kind, formal_status, parsed_effective_date, visibility)
         db.commit()
         db.refresh(doc)
         return {"id": doc.id, "processing_status": doc.processing_status,
@@ -366,9 +334,11 @@ def create_app(start_worker=True, initialize_db=True):
         if not finding:
             raise HTTPException(status_code=404, detail="Recurso não encontrado.")
         get_contract(db, user, finding.contract_id)
+        archived = archived_document_ids(db, finding.contract_id)
         return {"id": finding.id, "category": finding.category, "value": finding.value_json,
                 "status": finding.status, "gap_reason": finding.gap_reason,
-                "evidence": finding.evidence_json, "ignored": finding.ignored_json}
+                "evidence": exclude_archived_sources(finding.evidence_json, archived),
+                "ignored": exclude_archived_sources(finding.ignored_json, archived)}
 
     @api.post("/api/findings/{finding_id}/review")
     def review_finding(finding_id: int, payload: dict, db: Session = Depends(get_db),
@@ -426,7 +396,7 @@ def create_app(start_worker=True, initialize_db=True):
             raise HTTPException(status_code=409, detail="Este achado já foi publicado.")
         evidence_ids = {int(e.get("document_id")) for e in finding.evidence_json or []
                         if str(e.get("document_id", "")).isdigit()}
-        documents = db.query(Document).filter(Document.id.in_(evidence_ids)).all() if evidence_ids else []
+        documents = db.query(Document).filter(Document.id.in_(evidence_ids), Document.archived_at.is_(None)).all() if evidence_ids else []
         if share_sources:
             for document in documents:
                 document.visibility = "compartilhado"
@@ -534,6 +504,8 @@ def create_app(start_worker=True, initialize_db=True):
             raise HTTPException(status_code=502, detail=str(exc))
 
     api.include_router(__import__(f"{__package__}.routes_avaliacao", fromlist=["router"]).router)
+    api.include_router(contratos_router(contract_detail))
+
     @api.get("/{full_path:path}")
     def frontend_app(full_path: str):
         if full_path == "api" or full_path.startswith("api/"):

@@ -35,14 +35,19 @@ class Supplier(Base):
 
 class Contract(Base):
     __tablename__ = "contracts"
+    __table_args__ = (UniqueConstraint("company_id", "code"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
-    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"))
-    code: Mapped[str] = mapped_column(String(80), unique=True)
-    title: Mapped[str] = mapped_column(String(240))
+    supplier_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"))
+    code: Mapped[str] = mapped_column(String(80))
+    title: Mapped[str | None] = mapped_column(String(240))
     start_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     end_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     stage: Mapped[str] = mapped_column(String(30), default="vigente")
+    archived_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    metadata_pending: Mapped[list | None] = mapped_column(JSON)
+    date_overrides: Mapped[list | None] = mapped_column(JSON)
+    previous_codes: Mapped[list | None] = mapped_column(JSON)
 
 
 class Document(Base):
@@ -73,6 +78,8 @@ class Document(Base):
     extraction_warning: Mapped[str | None] = mapped_column(Text, nullable=True)
     seed_key: Mapped[str | None] = mapped_column(String(180), unique=True, nullable=True)
     seed_phase: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    archived_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    populate_contract: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class Clause(Base):

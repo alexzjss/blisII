@@ -7,7 +7,7 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from .db import get_db
-from .models import Company, LawyerAssignment, User
+from .models import Company, Document, LawyerAssignment, User
 
 JWT_SECRET = os.getenv("JWT_SECRET", "dev-only-change-me")
 JWT_ALGORITHM = "HS256"
@@ -76,3 +76,13 @@ def visible_company(db: Session, user: User, company_id: int):
     if not company:
         raise HTTPException(status_code=404, detail="Recurso não encontrado.")
     return company
+
+
+def archived_document_ids(db, contract_id):
+    return {str(row.id) for row in db.query(Document.id).filter(
+        Document.contract_id == contract_id, Document.archived_at.is_not(None)
+    )}
+
+
+def exclude_archived_sources(items, archived):
+    return [item for item in items or [] if str(item.get("document_id")) not in archived]

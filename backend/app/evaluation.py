@@ -47,7 +47,7 @@ def seeded_company_ids(db, dataset):
 
 def _require_initial_seed(db, contracts, dataset):
     ids = [contract.id for contract in contracts.values()]
-    docs = db.query(Document).filter(Document.contract_id.in_(ids)).all()
+    docs = db.query(Document).filter(Document.contract_id.in_(ids), Document.archived_at.is_(None)).all()
     expected_docs = {
         doc["key"]: row["code"] for row in dataset["contracts"] if row["code"] in contracts
         for doc in row["documents"] if doc["seed_phase"] == "inicial"
@@ -252,11 +252,19 @@ def _ask(db, user, question, **kwargs):
 
 def evaluate(db, dataset):
     gold = dataset["expected"]
-    contracts = {c.code: c for c in db.query(Contract).filter(Contract.code.in_(gold)).all()}
+    company_by_key = {company["key"]: company["cnpj"] for company in dataset["companies"]}
+    company_by_code = {entry["code"]: company_by_key[entry["company_key"]] for entry in dataset["contracts"]}
+    contracts = {
+        contract.code: contract for contract, cnpj in db.query(Contract, Company.cnpj).join(Company).filter(
+            Contract.code.in_(gold), Contract.archived_at.is_(None)
+        ) if company_by_code[contract.code] == cnpj
+    }
+    if contracts.keys() != gold.keys():
+        raise InitialSeedRequired("Restaure a carteira inicial antes de executar a avaliação.")
     initial = _require_initial_seed(db, contracts, dataset)
     ids = [contract.id for contract in contracts.values()]
     codes = {contract.id: contract.code for contract in contracts.values()}
-    checker = PageEvidence(db.query(Document).filter(Document.contract_id.in_(ids)).all())
+    checker = PageEvidence(db.query(Document).filter(Document.contract_id.in_(ids), Document.archived_at.is_(None)).all())
     publications = db.query(Publication).filter(Publication.contract_id.in_(ids)).all()
     findings = db.query(Finding).filter(Finding.contract_id.in_(ids)).all()
     latest = {}

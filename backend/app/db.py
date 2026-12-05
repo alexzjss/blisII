@@ -2,6 +2,7 @@ import os
 
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.schema import CreateIndex, CreateTable
 
 
 class Base(DeclarativeBase):
@@ -31,15 +32,44 @@ def create_tables(target_engine=None):
 
     target_engine = target_engine or engine
     Base.metadata.create_all(target_engine)
-    columns = {column["name"] for column in inspect(target_engine).get_columns("documents")}
-    if "ocr" not in columns:
-        default = "FALSE" if target_engine.dialect.name == "postgresql" else "0"
-        with target_engine.begin() as connection:
-            connection.execute(text(
-                f"ALTER TABLE documents ADD COLUMN ocr BOOLEAN NOT NULL DEFAULT {default}"
-            ))
-    q_columns = {column["name"] for column in inspect(target_engine).get_columns("questions")}
+    postgres = target_engine.dialect.name == "postgresql"
+    timestamp = "TIMESTAMP WITH TIME ZONE" if postgres else "DATETIME"
     with target_engine.begin() as connection:
+        inspector = inspect(connection)
+        documents = {column["name"] for column in inspector.get_columns("documents")}
+        for name, definition in {
+            "ocr": f"BOOLEAN NOT NULL DEFAULT {'FALSE' if postgres else '0'}",
+            "archived_at": timestamp,
+            "populate_contract": "BOOLEAN",
+        }.items():
+            if name not in documents:
+                connection.execute(text(f"ALTER TABLE documents ADD COLUMN {name} {definition}"))
+
+        contracts = {column["name"] for column in inspector.get_columns("contracts")}
+        if "archived_at" not in contracts:
+            if postgres:
+                connection.execute(text("ALTER TABLE contracts DROP CONSTRAINT contracts_code_key"))
+                connection.execute(text(
+                    "ALTER TABLE contracts ALTER COLUMN supplier_id DROP NOT NULL, "
+                    "ALTER COLUMN title DROP NOT NULL, ADD UNIQUE (company_id, code), "
+                    "ADD COLUMN archived_at TIMESTAMP WITH TIME ZONE, ADD COLUMN metadata_pending JSON, "
+                    "ADD COLUMN date_overrides JSON, ADD COLUMN previous_codes JSON"
+                ))
+            else:
+                table = models.Contract.__table__
+                columns = ", ".join(column.name for column in table.columns if column.name in contracts)
+                connection.exec_driver_sql("PRAGMA legacy_alter_table = ON")
+                try:
+                    connection.exec_driver_sql("ALTER TABLE contracts RENAME TO contracts_old")
+                    connection.execute(CreateTable(table))
+                    connection.exec_driver_sql(f"INSERT INTO contracts ({columns}) SELECT {columns} FROM contracts_old")
+                    connection.exec_driver_sql("DROP TABLE contracts_old")
+                    for index in table.indexes:
+                        connection.execute(CreateIndex(index))
+                finally:
+                    connection.exec_driver_sql("PRAGMA legacy_alter_table = OFF")
+
+        q_columns = {column["name"] for column in inspector.get_columns("questions")}
         if "evidence_json" not in q_columns:
             connection.execute(text(
                 "ALTER TABLE questions ADD COLUMN evidence_json JSON DEFAULT '[]'"
@@ -49,7 +79,7 @@ def create_tables(target_engine=None):
                 "ALTER TABLE questions ADD COLUMN agent_trace_id INTEGER"
             ))
         if "created_at" not in q_columns:
-            ts_type = "TIMESTAMPTZ DEFAULT NOW()" if target_engine.dialect.name == "postgresql" else "DATETIME DEFAULT CURRENT_TIMESTAMP"
+            ts_type = "TIMESTAMPTZ DEFAULT NOW()" if postgres else "DATETIME DEFAULT CURRENT_TIMESTAMP"
             connection.execute(text(
                 f"ALTER TABLE questions ADD COLUMN created_at {ts_type}"
             ))

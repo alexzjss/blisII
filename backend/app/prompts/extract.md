@@ -7,6 +7,7 @@ Regras obrigatórias:
 4. Um fato por categoria por cláusula. Se a mesma categoria aparecer em mais de uma cláusula com valores diferentes, registre cada uma separadamente.
 5. Categorias:
    - `vigencia`: {"data_inicio": "YYYY-MM-DD"|null, "data_termino": "YYYY-MM-DD"|null, "prazo_meses": int|null}
+     No contrato-base, extraia também `titulo` e `fornecedor` (nome da parte contratada) quando constarem expressamente. Registre-os em um fato de vigência do cabeçalho, com a própria citação.
    - `renovacao`: {"renovacao_automatica": true|false|null, "periodo_renovacao_meses": int|null}. Use false somente se o texto disser expressamente que não há renovação automática.
    - `aviso_nao_renovacao`: {"dias": int|null, "unidade": "corridos"|"uteis"|null, "marco": texto curto do marco de referência (ex.: "antes do término da vigência")|null, "remete_a": texto|null}. Se o texto disser que o prazo está definido em outro documento (ex.: "conforme Termo Aditivo nº 2"), use dias=null e preencha `remete_a`. Se o contrato disser expressamente que não há renovação automática, registre este fato com dias=null, unidade=null e marco="não aplicável: contrato sem renovação automática", citando a mesma cláusula. "Dias" sem qualificação explícita → unidade null.
    - `rescisao`: {"resumo": texto curto, "aviso_dias": int|null}

@@ -2,6 +2,7 @@ import hashlib
 import json
 from datetime import date
 from pathlib import Path
+from uuid import uuid4
 
 from .db import SessionLocal, create_tables
 from .models import (
@@ -90,6 +91,44 @@ def reset_demo(db=None):
                     lawyer_id=user.id, company_id=company_ids[company_key].id
                 ))
 
+        seed_documents = {
+            document["key"]: entry["key"]
+            for entry in dataset["contracts"]
+            for document in entry["documents"]
+            if document.get("seed_phase") == "inicial"
+        }
+        existing_documents = db.query(Document).all()
+        seed_contract_ids = {
+            seed_documents[document.seed_key]: document.contract_id
+            for document in existing_documents if document.seed_key in seed_documents
+        }
+        db.query(AgentTrace).delete()
+        db.query(Question).delete()
+        db.query(AuditEvent).delete()
+        db.query(Publication).delete()
+        db.query(Review).delete()
+        db.query(Finding).delete()
+        db.query(AnalysisRun).delete()
+        remove_ids = [doc.id for doc in existing_documents if doc.seed_key not in seed_documents]
+        if remove_ids:
+            db.query(Clause).filter(Clause.document_id.in_(remove_ids)).delete(synchronize_session=False)
+            db.query(DocumentFact).filter(DocumentFact.document_id.in_(remove_ids)).delete(synchronize_session=False)
+            db.query(AmendmentLink).filter(AmendmentLink.document_id.in_(remove_ids)).delete(synchronize_session=False)
+            db.query(DocumentExtraction).filter(DocumentExtraction.document_id.in_(remove_ids)).delete(synchronize_session=False)
+            for document in existing_documents:
+                if document.id in remove_ids:
+                    storage_backend().delete(document.storage_key)
+                    db.delete(document)
+            db.flush()
+        db.query(Contract).filter(Contract.id.not_in(seed_contract_ids.values())).delete(synchronize_session=False)
+        for entry in dataset["contracts"]:
+            row_id = seed_contract_ids.get(entry["key"])
+            if row_id:
+                row = db.get(Contract, row_id)
+                if row.code != entry["code"]:
+                    row.code = f"reset-{uuid4()}"
+        db.flush()
+
         contract_rows = {}
         for entry in dataset["contracts"]:
             supplier = db.query(Supplier).filter_by(name=entry["supplier"]).first()
@@ -97,7 +136,8 @@ def reset_demo(db=None):
                 supplier = Supplier(name=entry["supplier"])
                 db.add(supplier)
                 db.flush()
-            row = db.query(Contract).filter_by(code=entry["code"]).first()
+            row_id = seed_contract_ids.get(entry["key"])
+            row = db.get(Contract, row_id) if row_id else None
             if row is None:
                 row = Contract(
                     company_id=company_ids[entry["company_key"]].id,
@@ -111,29 +151,18 @@ def reset_demo(db=None):
             else:
                 row.company_id = company_ids[entry["company_key"]].id
                 row.supplier_id = supplier.id
+                row.code = entry["code"]
                 row.title = entry["title"]
                 row.start_date = _iso(entry.get("start_date"))
                 row.end_date = _iso(entry.get("end_date"))
+                row.archived_at = None
+                row.date_overrides = None
+                row.metadata_pending = None
+                row.previous_codes = None
             contract_rows[entry["key"]] = row
         db.flush()
 
-        keep_keys = {
-            document["key"]
-            for contract in dataset["contracts"]
-            for document in contract["documents"]
-            if document.get("seed_phase") == "inicial"
-        }
-        existing_documents = db.query(Document).all()
-        remove_ids = [doc.id for doc in existing_documents if doc.seed_key not in keep_keys]
-        if remove_ids:
-            db.query(Clause).filter(Clause.document_id.in_(remove_ids)).delete(synchronize_session=False)
-            db.query(DocumentFact).filter(DocumentFact.document_id.in_(remove_ids)).delete(synchronize_session=False)
-            db.query(AmendmentLink).filter(AmendmentLink.document_id.in_(remove_ids)).delete(synchronize_session=False)
-            db.query(DocumentExtraction).filter(DocumentExtraction.document_id.in_(remove_ids)).delete(synchronize_session=False)
-            for document in existing_documents:
-                if document.id in remove_ids:
-                    storage_backend().delete(document.storage_key)
-                    db.delete(document)
+        keep_keys = set(seed_documents)
 
         for contract_data in dataset["contracts"]:
             contract_row = contract_rows[contract_data["key"]]
@@ -178,6 +207,7 @@ def reset_demo(db=None):
                 doc.uploaded_by = owner.id
                 doc.processing_status = "processando"
                 doc.processing_error = None
+                doc.archived_at = None
                 doc.amendment_number = None
                 doc.documents_referenced = []
                 doc.documents_referenced_missing = []
@@ -186,13 +216,6 @@ def reset_demo(db=None):
                 doc.seed_phase = document_data["seed_phase"]
         db.flush()
 
-        db.query(AgentTrace).delete()
-        db.query(Question).delete()
-        db.query(AuditEvent).delete()
-        db.query(Publication).delete()
-        db.query(Review).delete()
-        db.query(Finding).delete()
-        db.query(AnalysisRun).delete()
         initial_doc_ids = [
             doc.id for doc in db.query(Document).filter(Document.seed_key.in_(keep_keys)).all()
         ]

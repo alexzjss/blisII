@@ -63,6 +63,9 @@ def clause_chunks(page_text):
             if text.strip():
                 chunks.append({"page": page_number, "clause_ref": f"p.{page_number}", "text": text.strip()})
             continue
+        preamble = text[:matches[0].start()].strip()
+        if preamble:
+            chunks.append({"page": page_number, "clause_ref": f"p.{page_number}", "text": preamble})
         for index, match in enumerate(matches):
             end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
             ref = match.group(1).strip()

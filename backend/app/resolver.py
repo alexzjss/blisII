@@ -146,8 +146,13 @@ def resolve(contract, documents, facts, links):
     contract_id = _get(contract, "id", _get(contract, "key"))
     company_id = _get(contract, "company_id", _get(contract, "company_key"))
     code = _get(contract, "code", "")
+    codes = [code, *(_get(contract, "previous_codes") or [])]
+    date_overrides = _get(contract, "date_overrides") or []
     fact_by_doc: dict[Any, list] = {}
     for fact in facts:
+        if (_get(fact, "category", _get(fact, "categoria")) == "vigencia"
+                and _value(fact).keys() <= {"titulo", "fornecedor"} and _value(fact)):
+            continue
         fact_by_doc.setdefault(_get(fact, "document_id", _get(fact, "document_key")), []).append(fact)
     link_by_doc = {
         _get(link, "document_id", _get(link, "document_key")): link for link in links
@@ -195,7 +200,7 @@ def resolve(contract, documents, facts, links):
         affected = {_get(f, "category", _get(f, "categoria")) for f in amendment_facts}
         if not affected and link:
             affected.update(_get(link, "categories_changed", []) or [])
-        if _targets_other_contract(target, code):
+        if all(_targets_other_contract(target, known_code) for known_code in codes):
             if not affected:
                 affected = set(CATEGORIES)
             ignored_global.append({
@@ -254,11 +259,11 @@ def resolve(contract, documents, facts, links):
         d for d in eligible
         if _get(d, "kind", _get(d, "tipo")) == "aditivo"
         and _is_formal(d)
-        and not _targets_other_contract(
+        and not all(_targets_other_contract(
             _get(link_by_doc.get(_document_id(d)), "target_contract_code")
             or _get(d, "target_contract_code"),
-            code,
-        )
+            known_code,
+        ) for known_code in codes)
     ]
     present_numbers = {
         _get(d, "amendment_number", _get(d, "numero_aditivo"))
@@ -367,11 +372,22 @@ def resolve(contract, documents, facts, links):
         rule.status = "revisao_necessaria" if rule.gap_reason else "aguardando_revisao"
         output[category] = rule
 
+    if date_overrides:
+        vigencia = output["vigencia"]
+        dates = dict(vigencia.value or {})
+        for field, key in (("start_date", "data_inicio"), ("end_date", "data_termino")):
+            if field in date_overrides:
+                value = _date(_get(contract, field))
+                dates[key] = value.isoformat() if value else None
+        vigencia.value = dates
+
     renewal = output["renovacao"].value or {}
     notice = output["aviso_nao_renovacao"].value or {}
     if _renewal_enabled(renewal) is True:
         vigencia = output["vigencia"].value or {}
-        end_date = _date(vigencia.get("data_termino")) or _date(_get(contract, "end_date"))
+        end_date = _date(vigencia.get("data_termino")) if "end_date" in date_overrides else (
+            _date(vigencia.get("data_termino")) or _date(_get(contract, "end_date"))
+        )
         notice_days = _notice_days(notice)
         unit = _notice_unit(notice)
         if end_date and isinstance(notice_days, int) and not isinstance(notice_days, bool) and unit == "corridos":

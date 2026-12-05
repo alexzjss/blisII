@@ -21,7 +21,7 @@ from .models import (
     Publication,
     Supplier,
 )
-from .security import assigned_company_ids
+from .security import archived_document_ids, assigned_company_ids, exclude_archived_sources
 
 CATEGORIES = ("vigencia", "renovacao", "aviso_nao_renovacao", "rescisao", "limitacao_responsabilidade")
 FALLBACK = "IA indisponível no momento; os dados publicados continuam disponíveis abaixo."
@@ -38,7 +38,7 @@ TOOL_SPECS = [
 def _contract(db, user, query):
     company_ids = assigned_company_ids(db, user)
     contract = (
-        db.query(Contract).join(Supplier).filter(
+        db.query(Contract).outerjoin(Supplier).filter(Contract.archived_at.is_(None),
             Contract.company_id.in_(company_ids),
             (Contract.code.ilike(f"%{query}%") | Supplier.name.ilike(f"%{query}%")),
         ).first()
@@ -62,8 +62,9 @@ def execute_tool(db: Session, user, name, args):
         return _compact_external_results(result, tipo)
     if name == "listar_carteira":
         rows = []
-        contracts = db.query(Contract).filter(Contract.company_id.in_(company_ids)).all()
+        contracts = db.query(Contract).filter(Contract.company_id.in_(company_ids), Contract.archived_at.is_(None)).all()
         for contract in contracts:
+            archived = archived_document_ids(db, contract.id)
             supplier = db.query(Supplier).filter_by(id=contract.supplier_id).first()
             values = {}
             latest_run = db.query(AnalysisRun).filter_by(contract_id=contract.id).order_by(
@@ -96,7 +97,7 @@ def execute_tool(db: Session, user, name, args):
                     "valor": current.value_json if current else None,
                     "preliminar": bool(not client and current and isinstance(current, Finding)),
                     "atualizacao_em_revisao": bool(pending),
-                    "evidence": current.evidence_json if current else [],
+                    "evidence": exclude_archived_sources(current.evidence_json, archived) if current else [],
                 }
             rows.append({"code": contract.code, "supplier": supplier.name if supplier else None,
                          "title": contract.title, "categorias": values})
@@ -131,14 +132,15 @@ def execute_tool(db: Session, user, name, args):
         if current is None:
             return {"contrato": contract.code, "categoria": category, "valor": None,
                     "status": "revisao_necessaria", "gap_reason": "Regra ainda não publicada."}
+        archived = archived_document_ids(db, contract.id)
         result = {
             "contrato": contract.code,
             "categoria": category,
             "valor": current.value_json,
             "status": current.status if not isinstance(current, Publication) else "publicado",
             "gap_reason": getattr(current, "gap_reason", None),
-            "evidence": current.evidence_json,
-            "ignored": getattr(current, "ignored_json", []),
+            "evidence": exclude_archived_sources(current.evidence_json, archived),
+            "ignored": exclude_archived_sources(getattr(current, "ignored_json", []), archived),
             "calculation": getattr(current, "calculation_json", None),
             "atualizacao_em_revisao": bool(pending),
         }
@@ -269,7 +271,7 @@ def _citation_from_database(db, user, evidence_id):
         page = int(page)
     except (AttributeError, TypeError, ValueError):
         return None
-    document = db.query(Document).filter_by(id=document_id).first()
+    document = db.query(Document).join(Contract).filter(Document.id == document_id, Document.archived_at.is_(None), Contract.archived_at.is_(None)).first()
     if not document:
         return None
     if user.role == "cliente":
@@ -331,7 +333,7 @@ def ask_agent(db: Session, user, question, contract_id=None):
             system = prompt_file.read()
         company_id = user.company_id
         if company_id is None and contract_id is not None:
-            selected_contract = db.query(Contract).filter_by(id=contract_id).first()
+            selected_contract = db.query(Contract).filter_by(id=contract_id, archived_at=None).first()
             company_id = selected_contract.company_id if selected_contract else None
         if company_id is None:
             company_id = next(iter(assigned_company_ids(db, user)), None)
