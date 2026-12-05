@@ -9,9 +9,15 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, usePa
 import { api, categoryNames, moneyDate } from "./api";
 import { ContractActions, ContractForm, RemoveDocument } from "./ContractForm";
 import DecisionPipeline from "./DecisionPipeline";
+import ComparisonPanel from "./ComparisonPanel";
+import { ClientDeadlines, ContractPdf, DeadlinesPage } from "./DeadlinePage";
+import { annotateAnswer, VerificationBadge } from "./ExtensionUi";
+import { AgentTrace, ChatResult, Citation, Evidence, extensions, extensionsMock, ExternalCitation, isMocked, OfficeQuestion, User } from "./extensionsApi";
+import AuditPage from "./AuditPage";
+import QualityPage from "./QualityPage";
+import QuestionsPage, { useQuestions } from "./QuestionsPage";
+import { findingWarning, LegalRuleFields, legalRuleValue, SecurityBadge, SecurityPreview } from "./LegalRules";
 
-type User = { id: number; email: string; name: string; role: "advogado" | "cliente" | "admin"; company_id: number | null };
-type Evidence = { id: string; document_id: number; document_title: string; document_kind?: string; page: number; clause_ref: string; quote: string; quote_verified: boolean };
 type Rule = { value: any; status: string; evidence_count: number; evidence: Evidence[]; gap_reason?: string | null; calculation?: any };
 type ContractRow = {
   id: number; company_id: number; code: string; supplier: string; title: string | null; end_date: string | null;
@@ -19,10 +25,6 @@ type ContractRow = {
 };
 type Publisher = string | { name?: string } | null;
 type Publication = { id: number; category: string; value: any; status: string; published_at?: string | null; published_by_name?: string | null; publisher?: Publisher; published_by?: Publisher | number };
-type ExternalCitation = { id: string; external?: true; source?: string; link?: string };
-type Citation = Evidence | ExternalCitation;
-type ToolCall = { name: string; args: Record<string, unknown>; result: unknown };
-type ChatResult = { answer: string; citations: Citation[]; trace: ToolCall[]; suggest_question: boolean };
 
 const landing = (user: User) => user.role === "cliente" ? "/portal" : user.role === "admin" ? "/admin" : "/clientes";
 const cx = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(" ");
@@ -77,12 +79,15 @@ function App() {
       }} />
       <main className="main-content">
         <Routes>
-          <Route path="/clientes" element={session.data.role === "advogado" ? <CompaniesPage /> : <Navigate to={landing(session.data)} replace />} />
+          <Route path="/clientes" element={session.data.role === "advogado" ? <CompaniesPage user={session.data} /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/clientes/:id" element={session.data.role === "advogado" ? <CompanyPage /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/como-decide" element={session.data.role === "advogado" ? <DecisionPipeline /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/portal" element={session.data.role === "cliente" ? <PortalPage user={session.data} /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/admin" element={session.data.role === "admin" ? <AdminPage /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/contratos/:id" element={<ContractPage user={session.data} />} />
+          <Route path="/prazos" element={<DeadlinesPage user={session.data} />} />
+          <Route path="/qualidade" element={session.data.role === "cliente" ? <Navigate to="/portal" replace /> : <QualityPage user={session.data} />} />
+          <Route path="/auditoria" element={session.data.role === "cliente" ? <Navigate to="/portal" replace /> : <AuditPage user={session.data} renderAnswer={renderTraceAnswer} />} />
           <Route path="/duvidas" element={<QuestionsPage user={session.data} />} />
           <Route path="/chat" element={<ChatPage user={session.data} />} />
           <Route path="*" element={<Navigate to={landing(session.data)} replace />} />
@@ -94,6 +99,8 @@ function App() {
 
 function Header({ user, onLogout }: { user: User; onLogout: () => void }) {
   const logout = useMutation({ mutationFn: async () => onLogout() });
+  const questions = useQuestions(user, user.role === "advogado");
+  const open = questions.data?.filter((question) => question.status === "aberta").length || 0;
   return (
     <header className="topbar">
       <Link to={landing(user)} className="brand" aria-label="Klauz, início">
@@ -103,7 +110,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => void }) {
         {user.role === "advogado" ? (
           <>
             <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/clientes">Carteira</NavLink>
-            <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/duvidas">Dúvidas</NavLink>
+            <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/duvidas">Dúvidas{open > 0 && <span className="nav-count" aria-label={`${open} abertas`}>{open}</span>}</NavLink>
             <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/chat">Assistente IA</NavLink>
             <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/como-decide">Como o Klauz decide</NavLink>
           </>
@@ -116,8 +123,14 @@ function Header({ user, onLogout }: { user: User; onLogout: () => void }) {
             <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/duvidas">Minhas dúvidas</NavLink>
           </>
         )}
+        <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/prazos">Prazos</NavLink>
+        {user.role !== "cliente" && <>
+          <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/qualidade">Qualidade</NavLink>
+          <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/auditoria">Auditoria</NavLink>
+        </>}
       </nav>
       <div className="top-actions">
+        {extensionsMock && <span className="badge badge-amber nav-demo">Dados simulados</span>}
         <span className="user-pill">{user.name}</span>
         <button className="icon-btn" onClick={() => logout.mutate()} disabled={logout.isPending} title="Sair" aria-label="Sair"><LogOut size={16} /></button>
         {logout.isError && <p className="alert error logout-error" role="alert">Não foi possível sair. Tente novamente.</p>}
@@ -242,9 +255,9 @@ function AdminPage() {
   </div>;
 }
 
-function CompaniesPage() {
+function CompaniesPage({ user }: { user: User }) {
   const companies = useQuery<any[]>({ queryKey: ["companies"], queryFn: () => api("/companies") });
-  const openQuestions = useQuery<any[]>({ queryKey: ["questions"], queryFn: () => api("/questions") });
+  const openQuestions = useQuestions(user);
   if (companies.isLoading) return <LoadingState />;
   if (companies.error) return <ErrorState error={companies.error as Error} />;
   return <>
@@ -256,12 +269,13 @@ function CompaniesPage() {
   </>;
 }
 
-function CompanyCard({ company, questions }: { company: any; questions: any[] }) {
+function CompanyCard({ company, questions }: { company: any; questions: OfficeQuestion[] }) {
   const contracts = useQuery<ContractRow[]>({
     queryKey: ["contracts", company.id], queryFn: () => api(`/companies/${company.id}/contracts`),
   });
   const pending = contracts.data?.filter((item) => item.rules.atualizacao_em_revisao).length || 0;
-  const open = questions.filter((item) => item.status === "aberta").length;
+  const open = questions.filter((item) => item.status === "aberta" && (item.company ? item.company === company.name
+    : contracts.data?.some((row) => row.id === item.contract_id))).length;
   return <Link to={`/clientes/${company.id}`} className="card company-card">
     <div style={{ display: "flex", justifyContent: "space-between" }}><div className="brand-mark"><Building2 size={16} /></div><ArrowRight size={17} color="#98a3b0" /></div>
     <h2 style={{ marginTop: 17 }}>{company.name}</h2><span className="company-meta">CNPJ {company.cnpj}</span>
@@ -275,10 +289,10 @@ function CompanyPage() {
 }
 
 function PortalPage({ user }: { user: User }) {
-  return <Portfolio companyId={String(user.company_id || "")} isClient />;
+  return <Portfolio companyId={String(user.company_id || "")} isClient deadlinesCard={<ClientDeadlines user={user} />} />;
 }
 
-function Portfolio({ companyId, isClient }: { companyId: string; isClient: boolean }) {
+function Portfolio({ companyId, isClient, deadlinesCard }: { companyId: string; isClient: boolean; deadlinesCard?: ReactNode }) {
   const companies = useQuery<{ id: number; name: string }[]>({ queryKey: ["companies"], queryFn: () => api("/companies") });
   const contracts = useQuery<ContractRow[]>({
     queryKey: ["contracts", companyId], queryFn: () => api(`/companies/${companyId}/contracts`),
@@ -305,7 +319,7 @@ function Portfolio({ companyId, isClient }: { companyId: string; isClient: boole
         <h1>{isClient ? "Conclusões contratuais" : "Visão da carteira"}</h1>
         <p>{isClient ? "Consulte regras publicadas pelo escritório e confira as fontes de cada conclusão." : "Acompanhe os prazos de aviso, revise os achados e publique regras para a empresa."}</p>
       </div>
-      <div className="detail-actions">{!isClient && <ContractForm key={companyId} companyId={companyId} />}
+      <div className="portfolio-actions">{!isClient && <ContractForm key={companyId} companyId={companyId} />}
         <Link className={cx("btn", isClient ? "btn-gold" : "btn-outline")} to={isClient ? "/chat" : "/duvidas"}>{isClient ? <Sparkles size={17} /> : <CircleHelp size={17} />}{isClient ? "Perguntar à IA" : "Caixa de dúvidas"}</Link>
       </div>
     </section>
@@ -316,10 +330,11 @@ function Portfolio({ companyId, isClient }: { companyId: string; isClient: boole
       {!isClient && <Kpi icon={<FileCheck2 size={18} />} label="Revisões pendentes" value={reviews} note="Achados que precisam do escritório" />}
       <Kpi icon={<Clock3 size={18} />} label="Atualizações em revisão" value={pending} note="Contratos com pendências" />
     </div>
+    {deadlinesCard}
     <section className="card table-card">
       <div className="section-heading"><div><h2>{isClient ? "Conclusões publicadas" : "Regras contratuais"}</h2><p className="subtitle">Abra um contrato para ver {isClient ? "as fontes compartilhadas" : "a cadeia de evidências"}.</p></div><span className="badge badge-blue">{rows.length} {rows.length === 1 ? "contrato" : "contratos"}</span></div>
       {!rows.length ? <EmptyState title="Nenhum contrato disponível" detail="Quando o escritório compartilhar uma conclusão, ela aparecerá nesta carteira." /> : <div className="table-wrap">
-        <table><thead><tr><th>Fornecedor / contrato</th><th>Renovação automática</th><th>Aviso para não renovar</th><th>Data-limite do aviso</th><th>Situação</th><th>Fontes</th></tr></thead>
+        <table className="portfolio-table"><thead><tr><th>Fornecedor / contrato</th><th>Renovação automática</th><th>Aviso para não renovar</th><th>Data-limite do aviso</th><th>Situação</th><th>Fontes</th><th>Rescisão / responsabilidade</th></tr></thead>
           <tbody>{rows.map((row) => <PortfolioRow key={row.id} row={row} isClient={isClient} />)}</tbody>
         </table>
       </div>}
@@ -368,7 +383,16 @@ function PortfolioRow({ row, isClient }: { row: ContractRow; isClient: boolean }
     <td><span className="strong">{row.deadline ? dateLabel(row.deadline) : "—"}</span></td>
     <td><StatusBadge status={status} pending={false} />{rowPending && <span className="row-review"><Clock3 size={12} /> {isClient ? "Atualização em revisão" : "Atualização pendente"}</span>}</td>
     <td><span className="muted">{sourceCount ? `${sourceCount} ${sourceCount === 1 ? "fonte" : "fontes"}` : "—"}</span></td>
+    <td><PortfolioLegalRules rules={row.rules} code={row.code} isClient={isClient} /></td>
   </tr>;
+}
+
+function PortfolioLegalRules({ rules, code, isClient }: { rules: ContractRow["rules"]; code: string; isClient: boolean }) {
+  const categories = ["rescisao", "limitacao_responsabilidade"].filter((category) => rules[category]?.value && (!isClient || rules[category]?.status === "publicado"));
+  return categories.length ? <details className="portfolio-legal"><summary>Ver regras</summary>{categories.map((category) => <div key={category}>
+    <strong>{categoryNames[category]}</strong><LegalRuleFields category={category} value={legalRuleValue(category, rules[category].value, code)} />
+    <p>{formatRule(category, rules[category].value)}</p>
+  </div>)}</details> : <span className="muted">—</span>;
 }
 
 function ContractPage({ user }: { user: User }) {
@@ -386,9 +410,10 @@ function ContractPage({ user }: { user: User }) {
     queryClient.invalidateQueries({ queryKey: ["contract", id] });
     queryClient.invalidateQueries({ queryKey: ["contracts"] });
     queryClient.invalidateQueries({ queryKey: ["history", id] });
+    queryClient.invalidateQueries({ queryKey: ["comparacao", contract.id] });
     queryClient.invalidateQueries({ queryKey: ["prazos"] });
   };
-  const tabs = isClient ? ["Resumo", "Documentos", "Histórico"] : ["Resumo", "Achados", "Documentos", "Histórico"];
+  const tabs = isClient ? ["Resumo", "Comparar versões", "Documentos", "Histórico"] : ["Resumo", "Comparar versões", "Achados", "Documentos", "Histórico"];
   const processing = !isClient && contract.documents?.some((doc: any) => ["pendente", "processando"].includes(doc.processing_status));
   const latestRun = contract.findings?.[0]?.run_id;
   const findings = contract.findings?.filter((item: any) => item.run_id === latestRun) || [];
@@ -398,6 +423,8 @@ function ContractPage({ user }: { user: User }) {
       <div className="detail-actions">
         {user.role === "advogado" && <Link className="btn btn-outline" to="/como-decide" state={{ contractId: contract.id }}>Como o Klauz decide <ArrowRight size={15} /></Link>}
         <Link className="btn btn-outline" to={`/chat?contract_id=${contract.id}`}><Sparkles size={16} /> Perguntar à IA</Link>
+        <ContractPdf user={user} id={contract.id} code={contract.code} />
+        {isClient && <Link className="btn btn-gold" to={`/duvidas?nova=1&contract_id=${contract.id}`}><MessageSquareText size={16} /> Perguntar ao escritório</Link>}
         {!isClient && <button className="btn btn-gold" onClick={() => setTab("Documentos")}><UploadCloud size={16} /> Enviar documento</button>}
         {!isClient && <ContractActions key={contract.id} contract={contract} onChanged={refresh} isAdmin={user.role === "admin"} />}
       </div>
@@ -407,6 +434,7 @@ function ContractPage({ user }: { user: User }) {
     {!isClient && contract.documents?.some((doc: any) => doc.processing_status === "erro") && <div className="alert error" role="alert"><p>Não foi possível processar um documento. Veja os detalhes na aba Documentos.</p></div>}
     <div className="tabs" role="tablist">{tabs.map((item) => <button key={item} className={cx("tab", tab === item && "active")} onClick={() => setTab(item)} role="tab" aria-selected={tab === item}>{item}</button>)}</div>
     {tab === "Resumo" && <><NoticeChain contract={contract} finding={findings.find((item: any) => item.category === "aviso_nao_renovacao")} isClient={isClient} onReview={() => setTab("Achados")} /><ContractSummary contract={contract} isClient={isClient} /></>}
+    {tab === "Comparar versões" && <ComparisonPanel user={user} contractId={contract.id} code={contract.code} publications={contract.publications || []} formatRule={formatRule} />}
     {tab === "Achados" && !isClient && <FindingsPanel contract={contract} findings={findings} onChanged={refresh} />}
     {tab === "Documentos" && <DocumentsPanel contract={contract} isClient={isClient} onChanged={refresh} />}
     {tab === "Histórico" && <HistoryPanel contractId={id} publications={contract.publications || []} isClient={isClient} />}
@@ -440,13 +468,13 @@ function NoticeChain({ contract, finding, isClient, onReview }: { contract: any;
           <span className="chain-index">{String(index + 1).padStart(2, "0")}</span>
           <div><span>{isAmendment ? `Aditivo${amendmentNumber ? ` nº ${amendmentNumber}` : ""}` : "Contrato-base"}</span>
           <strong>{noticeFromQuote(item.quote)}</strong>
-          <small>{doc?.effective_date ? `Vigência: ${dateLabel(doc.effective_date)}` : `${item.clause_ref} · p. ${item.page}`}</small></div>
+          <small>{doc?.effective_date ? `Vigência: ${dateLabel(doc.effective_date)}` : `${item.clause_ref || item.clause || "Cláusula não identificada"} · p. ${item.page}`}</small></div>
         </li>;
       })}
       <li className="chain-step chain-result"><span className="chain-index"><ShieldCheck size={16} /></span><div>
         <span>{isClient ? "Regra publicada" : gap ? "Regra em revisão" : "Regra vigente"}</span>
         <strong>{noticeText(rule?.value)}</strong>
-        <small>{contract.deadline ? `Data-limite: ${dateLabel(contract.deadline)}` : last?.clause_ref}</small>
+        <small>{contract.deadline ? `Data-limite: ${dateLabel(contract.deadline)}` : last?.clause_ref || last?.clause}</small>
       </div></li>
     </ol>}
     {gap && <div className="alert chain-gap" role="status"><AlertCircle size={15} /> {gap}</div>}
@@ -469,6 +497,7 @@ function ContractSummary({ contract, isClient }: { contract: any; isClient: bool
       return <section className="card rule-detail" key={category}>
         <h3>{categoryNames[category]}</h3>
         <p>{display || (current?.gap_reason ? "Revisão necessária" : "Aguardando análise")}</p>
+        <LegalRuleFields category={category} value={legalRuleValue(category, value, contract.code)} />
         {current?.gap_reason && <div className="alert" style={{ marginTop: 12 }}>{current.gap_reason}</div>}
         {current?.calculation?.resultado && <p className="muted" style={{ marginTop: 9 }}>Data-limite: <strong>{dateLabel(current.calculation.resultado)}</strong></p>}
         {evidence.slice(0, 2).map((item: Evidence) => <EvidenceCard key={item.id} evidence={item} />)}
@@ -507,7 +536,7 @@ function EvidenceCard({ evidence }: { evidence: Evidence }) {
   return <div style={{ marginTop: 12 }}>
     <button className="evidence-quote" style={{ width: "100%", textAlign: "left", cursor: "pointer" }} onClick={() => setSelected(!selected)}>
       “{evidence.quote}”
-      <div className="evidence-meta">{evidence.document_title} · p. {evidence.page} · {evidence.clause_ref}</div>
+      <div className="evidence-meta">{evidence.document_title} · p. {evidence.page} · {evidence.clause_ref || evidence.clause}</div>
     </button>
     {selected && <div className="source-text" style={{ padding: 12 }}>{source.isLoading ? "Carregando fonte..." : source.data?.text ? <HighlightedText text={source.data.text} ranges={source.data.highlight_ranges || []} /> : "Fonte indisponível"}</div>}
   </div>;
@@ -530,12 +559,13 @@ function FindingsPanel({ contract, findings, onChanged }: { contract: any; findi
       <button className="btn btn-gold" onClick={() => publishAll.mutate()} disabled={publishAll.isPending || !canPublish}><ShieldCheck size={16} /> Compartilhar fontes e publicar revisados</button>
     </div>
     {publishAll.error && <div className="alert error">{(publishAll.error as Error).message}</div>}
+    {isMocked("seguranca") && contract.code === "CT-AUR-001" && <SecurityPreview finding />}
     {!findings.length && <EmptyState title="Nenhum achado disponível" detail="Os documentos estão aguardando processamento ou não há novas regras." />}
-    {findings.map((finding) => <FindingCard key={finding.id} finding={finding} published={finding.status === "revisado" && isPublished(finding)} onChanged={onChanged} />)}
+    {findings.map((finding) => <FindingCard key={finding.id} finding={finding} warning={findingWarning(finding, contract.documents || [])} published={finding.status === "revisado" && isPublished(finding)} onChanged={onChanged} />)}
   </section>;
 }
 
-function FindingCard({ finding, published, onChanged }: { finding: any; published: boolean; onChanged: () => void }) {
+function FindingCard({ finding, published, warning, onChanged }: { finding: any; published: boolean; warning?: string | null; onChanged: () => void }) {
   const [reviewError, setReviewError] = useState("");
   const [decision, setDecision] = useState("confirmar");
   const dialog = useRef<HTMLDialogElement>(null);
@@ -574,7 +604,7 @@ function FindingCard({ finding, published, onChanged }: { finding: any; publishe
     review.mutate({ decision, justification, new_value });
   }
   return <article className="card finding">
-    <div className="finding-head"><div><h3>{categoryNames[finding.category] || finding.category}</h3><div className="finding-value">{formatRule(finding.category, finding.value) || "Valor não identificado"}</div></div><div className="status-group"><StatusBadge status={published ? "publicado" : finding.status} pending={false} />{finding.ocr === true && <OcrBadge />}</div></div>
+    <div className="finding-head"><div><h3>{categoryNames[finding.category] || finding.category}</h3><div className="finding-value">{formatRule(finding.category, finding.value) || "Valor não identificado"}</div><LegalRuleFields category={finding.category} value={finding.value} /></div><div className="status-group"><StatusBadge status={published ? "publicado" : finding.status} pending={false} />{finding.ocr === true && <OcrBadge />}<SecurityBadge warning={warning} /></div></div>
     {finding.gap_reason && <div className="alert">{finding.gap_reason}</div>}
     {(finding.evidence || []).map((item: Evidence) => <EvidenceCard key={item.id} evidence={item} />)}
     {!!finding.ignored?.length && <div className="evidence-meta" style={{ marginTop: 12 }}>Documentos ignorados: {finding.ignored.map((item: any) => item.reason).join(" · ")}</div>}
@@ -631,6 +661,7 @@ function DocumentsPanel({ contract, isClient, onChanged }: { contract: any; isCl
     </form>}
     {message && <div className={cx("alert", (upload.isError || upload.data?.processing_status === "erro") && "error")} role={upload.isError ? "alert" : "status"}>{message}</div>}
     {retry.error && <ErrorState error={retry.error} />}
+    {isMocked("seguranca") && !isClient && contract.code === "CT-AUR-001" && <SecurityPreview />}
     {!contract.documents?.length && <EmptyState title={isClient ? "Nenhum documento compartilhado" : "Nenhum documento enviado"} detail={isClient ? "Documentos liberados para consulta aparecerão aqui." : "Envie um PDF para iniciar a análise do contrato."} />}
     {contract.documents?.map((document: any) => <div key={document.id} className="document-row">
       <div><div className="doc-title"><FileText size={14} style={{ verticalAlign: "middle", marginRight: 7 }} />{document.title}</div>
@@ -639,6 +670,7 @@ function DocumentsPanel({ contract, isClient, onChanged }: { contract: any; isCl
       </div>
       <div className="status-group">
         {document.ocr === true && <OcrBadge />}
+        <SecurityBadge warning={document.alerta_seguranca} />
         <span className={cx("badge", document.processing_status === "concluido" ? "badge-green" : document.processing_status === "erro" ? "badge-red" : "badge-blue")}>
           {document.processing_status === "concluido" ? "Processado" : document.processing_status === "erro" ? "Erro" : document.processing_status === "pendente" ? "Na fila" : "Processando"}
         </span>
@@ -686,31 +718,6 @@ function HistoryPanel({ contractId, publications, isClient }: { contractId: stri
   </section>}</div>;
 }
 
-function QuestionsPage({ user }: { user: User }) {
-  const questions = useQuery<any[]>({ queryKey: ["questions"], queryFn: () => api("/questions") });
-  const [answer, setAnswer] = useState<Record<number, string>>({});
-  const queryClient = useQueryClient();
-  const response = useMutation({
-    mutationFn: ({ id, text }: { id: number; text: string }) => api(`/questions/${id}/answer`, { method: "POST", body: JSON.stringify({ answer: text }) }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["questions"] }),
-  });
-  if (questions.isLoading) return <LoadingState />;
-  if (questions.error) return <ErrorState error={questions.error as Error} />;
-  const rows = questions.data || [];
-  return <>
-    <div className="page-intro"><div><span className="eyebrow">{user.role === "cliente" ? "Portal da empresa" : "Atendimento"}</span><h1>{user.role === "cliente" ? "Minhas dúvidas" : "Caixa de dúvidas"}</h1><p className="subtitle">Conversa organizada entre a empresa e o escritório.</p></div><Link to="/chat" className="btn btn-primary"><MessageSquareText size={16} /> Nova dúvida</Link></div>
-    {!rows.length ? <section className="card"><EmptyState title="Nenhuma dúvida por aqui" detail="Quando houver uma solicitação, ela aparecerá nesta lista." /></section> :
-      <div className="grid">{rows.map((question) => <article className="card panel" key={question.id}>
-        <div className="finding-head"><h2 style={{ margin: 0, fontSize: 15 }}>{question.text}</h2><span className={cx("badge", question.status === "respondida" ? "badge-green" : "badge-amber")}>{question.status === "respondida" ? "Respondida" : "Aberta"}</span></div>
-        {question.answer && <div className="evidence-quote" style={{ marginTop: 15 }}>{question.answer}</div>}
-        {user.role === "advogado" && question.status === "aberta" && <div className="chat-input" style={{ padding: "15px 0 0", border: 0 }}>
-          <input className="input" placeholder="Escreva uma resposta..." value={answer[question.id] || ""} onChange={(e) => setAnswer({ ...answer, [question.id]: e.target.value })} />
-          <button className="btn btn-primary" onClick={() => response.mutate({ id: question.id, text: answer[question.id] || "" })}>Responder</button>
-        </div>}
-      </article>)}</div>}
-  </>;
-}
-
 function ChatPage({ user }: { user: User }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const contractId = searchParams.get("contract_id");
@@ -727,7 +734,7 @@ function ChatPage({ user }: { user: User }) {
     <div className="page-intro chat-intro"><div><span className="eyebrow">Assistente jurídico</span><h1>Converse com o contexto</h1><p className="subtitle">{user.role === "cliente" ? "Pergunte sobre as conclusões publicadas e confira as fontes no documento original." : "Consulte as regras e fontes da carteira atribuída ao escritório."}</p></div><span className="badge badge-blue"><Sparkles size={13} /> IA com fontes</span></div>
     {user.role === "advogado" && contracts.data && <div className="field chat-contract"><label htmlFor="chat-contract">Contexto de contrato</label><select className="input" id="chat-contract" value={contractId || ""} onChange={(e) => setSearchParams(e.target.value ? { contract_id: e.target.value } : {})}><option value="">Toda a carteira atribuída</option>{contracts.data.map((item) => <option key={item.id} value={item.id}>{item.code} · {item.supplier}</option>)}</select></div>}
     {selected && user.role === "cliente" && <Link className="breadcrumb" to={`/contratos/${selected.id}`}><ArrowLeft size={14} /> {selected.code} · {selected.supplier}</Link>}
-    <ChatWorkspace key={contractId || "all"} user={user} contractId={contractId ? Number(contractId) : null} contractCode={selected?.code} suggestedContract={selected?.code || contracts.data?.[0]?.code} />
+    <ChatWorkspace key={contractId || "all"} user={user} contractId={contractId ? Number(contractId) : null} contractCode={selected?.code} suggestedContract={selected?.code || contracts.data?.[0]?.code} contracts={contracts.data || []} />
   </div>;
 }
 
@@ -759,11 +766,28 @@ function CitedAnswer({ answer, citations, onSource }: { answer: string; citation
       return href ? <a key={index} className="citation-chip citation-external" href={href} target="_blank" rel="noopener noreferrer" title={source?.source ? `${source.source} · abre em nova aba` : "Abre em nova aba"}><ExternalLink size={12} /> {label}</a>
         : <span key={index} className="citation-chip citation-external">Fonte externa indisponível</span>;
     }
-    return citation && "document_id" in citation ? <button type="button" key={index} className="citation-chip" onClick={() => onSource(citation)} aria-label={`Abrir fonte: ${citation.document_title}, página ${citation.page}, ${citation.clause_ref}`}><FileText size={12} /> Fonte {citations.indexOf(citation) + 1} · p. {citation.page}</button> : <span key={index} className="muted">[Fonte indisponível]</span>;
+    return citation && "document_id" in citation ? <button type="button" key={index} className="citation-chip" onClick={() => onSource(citation)} aria-label={`Abrir fonte: ${citation.document_title}, página ${citation.page}, ${citation.clause_ref || citation.clause || "cláusula não identificada"}`}><FileText size={12} /> Fonte {citations.indexOf(citation) + 1} · p. {citation.page}</button> : <span key={index} className="muted">[Fonte indisponível]</span>;
   })}</>;
 }
 
-function ChatWorkspace({ user, contractId, contractCode, suggestedContract }: { user: User; contractId: number | null; contractCode?: string; suggestedContract?: string }) {
+function VerifiedAnswer({ result, onSource }: { result: ChatResult; onSource: (citation: Evidence) => void }) {
+  return <>
+    {result.verificacao && <div className="answer-verification"><VerificationBadge verification={result.verificacao} /></div>}
+    {annotateAnswer(result.answer, result.verificacao).map(({ text, motivo }, index) => {
+      const content = <CitedAnswer answer={text} citations={result.citations} onSource={onSource} />;
+      return motivo ? <span key={index}><mark className="answer-unsupported">{content}</mark> <span className="badge badge-amber" title={motivo}>sem fonte</span></span>
+        : <CitedAnswer key={index} answer={text} citations={result.citations} onSource={onSource} />;
+    })}
+  </>;
+}
+
+function renderTraceAnswer(trace: AgentTrace) {
+  return <CitedAnswer answer={trace.resposta} citations={trace.citacoes || []} onSource={(citation) => {
+    window.open(`/api/documents/${encodeURIComponent(citation.document_id)}/file#page=${encodeURIComponent(citation.page)}`, "_blank", "noopener,noreferrer");
+  }} />;
+}
+
+function ChatWorkspace({ user, contractId, contractCode, suggestedContract, contracts }: { user: User; contractId: number | null; contractCode?: string; suggestedContract?: string; contracts: ContractRow[] }) {
   const queryClient = useQueryClient();
   const [question, setQuestion] = useState("");
   const [lastQuestion, setLastQuestion] = useState("");
@@ -772,6 +796,10 @@ function ChatWorkspace({ user, contractId, contractCode, suggestedContract }: { 
   ]);
   const [selectedEvidence, setSelectedEvidence] = useState<Evidence | null>(null);
   const [forwarded, setForwarded] = useState(false);
+  const [chooseForwardContract, setChooseForwardContract] = useState(false);
+  const [forwardContract, setForwardContract] = useState("");
+  const result = messages[messages.length - 1]?.result;
+  const shouldForward = result?.sugerir_encaminhamento ?? result?.suggest_question;
   const scrollArea = useRef<HTMLDivElement>(null);
   const sourcePage = useRef<HTMLDivElement>(null);
   const source = useQuery<{ text: string; highlight_ranges: { start: number; end: number }[] }>({
@@ -782,10 +810,10 @@ function ChatWorkspace({ user, contractId, contractCode, suggestedContract }: { 
   const selectedRanges = selectedEvidence && source.data?.highlight_ranges?.filter((range) =>
     normalizedQuote(source.data.text.slice(range.start, range.end)) === normalizedQuote(selectedEvidence.quote));
   const ask = useMutation({
-    mutationFn: (text: string) => api<ChatResult>("/agent/ask", { method: "POST", body: JSON.stringify({
-      question: contractCode && !text.toUpperCase().includes(contractCode.toUpperCase()) ? `Contrato selecionado: ${contractCode}. ${text}` : text,
-      contract_id: contractId,
-    }) }),
+    mutationFn: (text: string) => extensions(user).ask(
+      contractCode && !text.toUpperCase().includes(contractCode.toUpperCase()) ? `Contrato selecionado: ${contractCode}. ${text}` : text,
+      contractId,
+    ),
     onSuccess: (result) => {
       setMessages((previous) => [...previous, { role: "assistant", text: result.answer, result }]);
     },
@@ -801,11 +829,11 @@ function ChatWorkspace({ user, contractId, contractCode, suggestedContract }: { 
     if (page && highlight) page.scrollTop += highlight.getBoundingClientRect().top - page.getBoundingClientRect().top - 12;
   }, [source.data, selectedEvidence]);
   const forward = useMutation({
-    mutationFn: () => api("/questions", { method: "POST", body: JSON.stringify({
-      contract_id: contractId, text: lastQuestion, from_chat: true,
-      chat_context: { answer: messages[messages.length - 1]?.text, trace: messages[messages.length - 1]?.result?.trace },
-    }) }),
-    onSuccess: () => { setForwarded(true); queryClient.invalidateQueries({ queryKey: ["questions"] }); },
+    mutationFn: () => extensions(user).createQuestion({
+      contract_id: contractId ?? (forwardContract ? Number(forwardContract) : undefined), text: lastQuestion, from_chat: true,
+      agent_trace_id: result?.trace_id ?? result?.agent_trace_id,
+    }),
+    onSuccess: () => { setForwarded(true); setChooseForwardContract(false); queryClient.invalidateQueries({ queryKey: ["questions"] }); },
   });
   function send(value: string) {
     const text = value.trim();
@@ -813,6 +841,8 @@ function ChatWorkspace({ user, contractId, contractCode, suggestedContract }: { 
     setQuestion("");
     setLastQuestion(text);
     setForwarded(false);
+    setChooseForwardContract(false);
+    setForwardContract("");
     setMessages((previous) => [...previous, { role: "user", text }]);
     ask.mutate(text);
   }
@@ -821,8 +851,9 @@ function ChatWorkspace({ user, contractId, contractCode, suggestedContract }: { 
       <div className="chat-heading"><span className="kpi-icon"><Sparkles size={18} /></span><div><h2>{user.role === "cliente" ? "Conversa com o Klauz" : "Assistente da carteira"}</h2><span className="doc-subtitle">Fontes e contexto autorizados</span></div></div>
       <div className="chat-messages" ref={scrollArea} role="log" aria-label="Conversa">
         {messages.map((message, index) => <div key={`${index}-${message.role}`} className={cx("message", message.role)}>
-          {message.text.startsWith("IA indisponível") ? <div className="chat-unavailable"><AlertCircle size={16} /><div><strong>IA indisponível — conteúdo publicado continua acessível.</strong><Link to={landing(user)} className="breadcrumb">Consultar carteira <ArrowRight size={13} /></Link></div></div>
-            : message.result ? <CitedAnswer answer={message.text} citations={message.result.citations} onSource={setSelectedEvidence} /> : message.text}
+          {message.result ? <VerifiedAnswer result={message.result} onSource={setSelectedEvidence} />
+            : message.text.startsWith("IA indisponível") ? <div className="chat-unavailable"><AlertCircle size={16} /><div><strong>IA indisponível — conteúdo publicado continua acessível.</strong><Link to={landing(user)} className="breadcrumb">Consultar carteira <ArrowRight size={13} /></Link></div></div>
+            : message.text}
         </div>)}
         {messages.length === 1 && <div className="chat-suggestions"><span>Experimente perguntar</span>
           <button type="button" className="btn btn-outline" disabled={Boolean(contractId && !contractCode)} onClick={() => send(`Qual é o prazo de aviso para não renovar ${suggestedContract ? `o contrato ${suggestedContract}` : "os contratos da minha carteira"}? Cite a fonte.`)}><MessageSquareText size={15} /> Qual é o prazo de aviso para não renovar?</button>
@@ -835,7 +866,7 @@ function ChatWorkspace({ user, contractId, contractCode, suggestedContract }: { 
       <section className="card source-panel">
         <div className="section-heading" style={{ padding: 0, marginBottom: 12 }}><h2 style={{ fontSize: 14 }}>Visualizador de fonte</h2>{selectedEvidence && <button className="btn btn-quiet" onClick={() => setSelectedEvidence(null)} aria-label="Fechar fonte">×</button>}</div>
         {!selectedEvidence ? <div className="empty-state" style={{ padding: "23px 10px" }}><FileCheck2 size={21} /><p>Selecione uma citação para abrir o documento de origem.</p></div> : <>
-          <div className="doc-title">{selectedEvidence.document_title}</div><div className="doc-subtitle">Página {selectedEvidence.page} · {selectedEvidence.clause_ref}</div>
+          <div className="doc-title">{selectedEvidence.document_title}</div><div className="doc-subtitle">Página {selectedEvidence.page} · {selectedEvidence.clause_ref || selectedEvidence.clause}</div>
           <span className={cx("badge source-badge", selectedEvidence.quote_verified ? "badge-green" : "badge-amber")}>{selectedEvidence.quote_verified ? <ShieldCheck size={13} /> : <AlertCircle size={13} />}{selectedEvidence.quote_verified ? "Citação verificada" : "Citação não verificada"}</span>
           <blockquote className="highlight-quote">“{selectedEvidence.quote}”</blockquote>
           {source.isLoading ? <LoadingState label="Carregando fonte..." /> : source.error ? <ErrorState error={source.error} /> : <div className="source-text page-text" ref={sourcePage}><HighlightedText text={source.data?.text || "Texto da página indisponível."} ranges={selectedRanges || []} /></div>}
@@ -845,17 +876,25 @@ function ChatWorkspace({ user, contractId, contractCode, suggestedContract }: { 
       <details className="card trace">
         <summary><Sparkles size={14} />O que a IA recebeu</summary>
         <p>Ferramentas consultadas e dados autorizados enviados ao modelo.</p>
-        {!messages.some((message) => message.result?.trace.length) && <p>Nenhuma chamada de ferramenta disponível nesta conversa.</p>}
+        {!messages.some((message) => message.result?.trace?.length) && <p>Nenhuma chamada de ferramenta disponível nesta conversa.</p>}
         {messages.flatMap((message) => message.result?.trace || []).map((call, index) => <details key={index} className="trace-call"><summary>{index + 1}. {call.name}</summary>
           <strong>Parâmetros</strong><pre>{JSON.stringify(call.args, null, 2)}</pre><strong>Resultado</strong><pre>{JSON.stringify(call.result, null, 2)}</pre>
         </details>)}
       </details>
       <div className="chat-footer">
         <span className="muted" style={{ fontSize: 11 }}>Fontes podem ser conferidas no original.</span>
-        <button className="btn btn-outline" onClick={() => forward.mutate()} disabled={!lastQuestion || !contractId || forwarded || forward.isPending || ask.isPending}>
-          <MessageSquareText size={14} /> {forwarded ? "Dúvida encaminhada" : "Encaminhar dúvida ao escritório"}
-        </button>
+        {user.role === "cliente" && !lastQuestion && <Link className="btn btn-outline" to={`/duvidas?nova=1${contractId ? `&contract_id=${contractId}` : ""}`}><MessageSquareText size={14} /> Perguntar ao escritório</Link>}
+        {lastQuestion && (user.role === "cliente" || shouldForward) && <button className={`btn ${shouldForward ? "btn-gold" : "btn-outline"}`}
+          onClick={() => user.role !== "cliente" && !contractId && !forwardContract ? setChooseForwardContract(true) : forward.mutate()}
+          disabled={forwarded || forward.isPending || ask.isPending}>
+          <MessageSquareText size={14} /> {forwarded ? "Dúvida encaminhada" : shouldForward ? "Encaminhar ao escritório" : "Perguntar ao escritório"}
+        </button>}
       </div>
+      {chooseForwardContract && <div className="field extension-card"><label htmlFor="forward-contract">Contrato da dúvida</label>
+        <select autoFocus className="input" id="forward-contract" value={forwardContract} onChange={(e) => setForwardContract(e.target.value)}>
+          <option value="">{contracts.length ? "Selecione antes de encaminhar" : "Nenhum contrato disponível"}</option>
+          {contracts.map((item) => <option key={item.id} value={item.id}>{item.code} · {item.supplier}</option>)}
+        </select></div>}
       {forward.error && <div className="alert error" style={{ marginTop: 10 }}>{(forward.error as Error).message}</div>}
     </aside>
   </div>;
