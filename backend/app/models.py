@@ -1,4 +1,6 @@
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
+from datetime import date, datetime
+
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func, text, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -9,6 +11,7 @@ class Company(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(180))
     cnpj: Mapped[str] = mapped_column(String(32), unique=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
 
 class User(Base):
@@ -19,6 +22,8 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20))
     company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id"), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
 
 
 class LawyerAssignment(Base):
@@ -49,6 +54,50 @@ class Contract(Base):
     metadata_pending: Mapped[list | None] = mapped_column(JSON)
     date_overrides: Mapped[list | None] = mapped_column(JSON)
     previous_codes: Mapped[list | None] = mapped_column(JSON)
+
+
+class DateOverride(Base):
+    __tablename__ = "date_overrides"
+    __table_args__ = (
+        CheckConstraint("campo IN ('inicio_vigencia', 'termino_vigencia', 'data_limite_aviso')",
+                        name="ck_date_overrides_campo"),
+        Index("uq_date_overrides_active", "contract_id", "campo", unique=True,
+              sqlite_where=text("revoked_at IS NULL"), postgresql_where=text("revoked_at IS NULL")),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contract_id: Mapped[int] = mapped_column(ForeignKey("contracts.id"), index=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    campo: Mapped[str] = mapped_column(String(30))
+    valor: Mapped[date] = mapped_column(Date)
+    justificativa: Mapped[str] = mapped_column(Text)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    previous_value: Mapped[date | None] = mapped_column(Date)
+    previously_overridden: Mapped[bool] = mapped_column(Boolean, default=False)
+    previously_pending: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+ALERT_ANTECEDENCIAS = (90, 60, 30, 7)
+ALERT_CATEGORIAS = ("aviso_nao_renovacao", "termino_vigencia")
+ALERT_CANAIS = ("app", "email_simulado")
+
+
+class AlertConfig(Base):
+    __tablename__ = "alert_configs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "company_id"),
+        Index("uq_alert_configs_user_default", "user_id", unique=True,
+              sqlite_where=text("company_id IS NULL"), postgresql_where=text("company_id IS NULL")),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id"))
+    antecedencias: Mapped[list[int]] = mapped_column(JSON, default=lambda: list(ALERT_ANTECEDENCIAS))
+    categorias: Mapped[list[str]] = mapped_column(JSON, default=lambda: list(ALERT_CATEGORIAS))
+    canais: Mapped[list[str]] = mapped_column(JSON, default=lambda: list(ALERT_CANAIS))
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
 class Document(Base):

@@ -10,7 +10,10 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
-from . import agent, mcp_server, routes_exportacao, routes_ics_busca, routes_painel, routes_recursos
+from . import (
+    agent, mcp_server, routes_admin, routes_datas_alertas, routes_exportacao,
+    routes_ics_busca, routes_painel, routes_recursos,
+)
 from .db import create_tables, get_db
 from .document_upload import enqueue_upload
 from .extraction import quote_range
@@ -30,6 +33,7 @@ from .models import (
 from .security import (
     archived_document_ids,
     assigned_company_ids,
+    can_authenticate,
     create_token,
     exclude_archived_sources,
     get_current_user,
@@ -142,6 +146,9 @@ def create_app(start_worker=True, initialize_db=True):
                 contract_id=contract.id, run_id=latest_run.id
             ).all()
         } if latest_run else {}
+        notice_category = "aviso_nao_renovacao"
+        manual_notice = routes_datas_alertas.active_notice_override(db, contract.id)
+        notice_source = None
         rules = {}
         archived = archived_document_ids(db, contract.id)
         for category in ("renovacao", "aviso_nao_renovacao", "vigencia", "rescisao",
@@ -160,6 +167,11 @@ def create_app(start_worker=True, initialize_db=True):
                 "gap_reason": getattr(selected, "gap_reason", None),
                 "calculation": getattr(selected, "calculation_json", None),
             }
+            if category == notice_category:
+                notice_source = selected
+                if manual_notice:
+                    rules[category]["calculation"] = None
+                    rules[category]["ajuste_manual"] = routes_datas_alertas.date_override_metadata(*manual_notice)
         pending = any(
             category in ("renovacao", "aviso_nao_renovacao")
             and finding.status in ("aguardando_revisao", "revisao_necessaria")
@@ -175,6 +187,7 @@ def create_app(start_worker=True, initialize_db=True):
             )
             for category in latest_findings
         )
+        deadline = routes_datas_alertas.notice_deadline(notice_source, manual_notice)
         return {
             "id": contract.id,
             "company_id": contract.company_id,
@@ -185,10 +198,8 @@ def create_app(start_worker=True, initialize_db=True):
             "start_date": contract.start_date.isoformat() if contract.start_date else None,
             "end_date": contract.end_date.isoformat() if contract.end_date else None,
             "rules": rules,
-            "deadline": (
-                rules["aviso_nao_renovacao"]["calculation"]["resultado"]
-                if rules["aviso_nao_renovacao"]["calculation"] else None
-            ),
+            "deadline": deadline.isoformat() if deadline else None,
+            "deadline_origem": "manual" if manual_notice else "calculada",
             "last_change": max(
                 (p.published_at for p in publications.values() if p.published_at), default=None
             ),
@@ -203,7 +214,7 @@ def create_app(start_worker=True, initialize_db=True):
         email = str(payload.get("email", "")).strip().lower()
         password = str(payload.get("password", ""))
         user = db.query(User).filter(User.email == email).first()
-        if not user or not verify_password(password, user.password_hash):
+        if not can_authenticate(db, user) or not verify_password(password, user.password_hash):
             raise HTTPException(status_code=401, detail="E-mail ou senha inválidos.")
         token = create_token(user)
         response.set_cookie(
@@ -534,10 +545,12 @@ def create_app(start_worker=True, initialize_db=True):
 
     @api.post("/api/admin/reset-demo")
     def reset_demo(db: Session = Depends(get_db), user: User = Depends(require_role("admin"))):
-        try:
-            from .seed import reset_demo as reset
+        from .seed import SeedCompanyConflict, reset_demo as reset
 
+        try:
             return reset(db)
+        except SeedCompanyConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
         except FileNotFoundError as exc:
             raise HTTPException(status_code=503, detail=str(exc))
         except RuntimeError as exc:
@@ -547,6 +560,8 @@ def create_app(start_worker=True, initialize_db=True):
     api.include_router(contratos_router(contract_detail))
     api.include_router(documents_router)
     api.include_router(routes_ics_busca.router)
+    api.include_router(routes_admin.router)
+    api.include_router(routes_datas_alertas.router)
     api.include_router(mcp_server.router)
     mcp_holder["mcp"] = mcp_server.mount_mcp_server(api)
 

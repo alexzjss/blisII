@@ -25,6 +25,7 @@ from .models import (
     Supplier,
 )
 from .resolver import SECURITY_ALERT_REASON
+from .routes_datas_alertas import active_dates, date_override_metadata
 from .security import archived_document_ids, assigned_company_ids, exclude_archived_sources
 from .verification import verify_answer
 
@@ -270,6 +271,17 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
         category = args["categoria"]
         if category not in CATEGORIES:
             raise HTTPException(status_code=400, detail="Categoria inválida.")
+        fields = {
+            "vigencia": ("inicio_vigencia", "termino_vigencia"),
+            "aviso_nao_renovacao": ("data_limite_aviso", "termino_vigencia"),
+            "renovacao": ("termino_vigencia",),
+        }.get(category, ())
+        overrides = {row.campo: (row, author) for row, author in active_dates(db, contract.id)} if fields else {}
+        selected = [overrides[field] for field in fields if field in overrides]
+        if category == "aviso_nao_renovacao":
+            selected = selected[:1]
+        manual_notice = category == "aviso_nao_renovacao" and "data_limite_aviso" in overrides
+        adjustment = {"ajuste_manual": [date_override_metadata(*pair) for pair in selected]} if selected else {}
         publication = db.query(Publication).filter_by(
             contract_id=contract.id, category=category, status="publicado"
         ).first()
@@ -295,7 +307,7 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
                 current = finding
         if current is None:
             return {"contrato": contract.code, "categoria": category, "valor": None,
-                    "status": "revisao_necessaria", "gap_reason": "Regra ainda não publicada."}
+                    "status": "revisao_necessaria", "gap_reason": "Regra ainda não publicada.", **adjustment}
         archived = archived_document_ids(db, contract.id)
         evidence = exclude_archived_sources(current.evidence_json, archived)
         result = {
@@ -306,8 +318,9 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
             "gap_reason": getattr(current, "gap_reason", None),
             "evidence": evidence,
             "ignored": exclude_archived_sources(getattr(current, "ignored_json", []), archived),
-            "calculation": _agent_calculation(db, current.calculation_json, evidence),
+            "calculation": None if manual_notice else _agent_calculation(db, current.calculation_json, evidence),
             "atualizacao_em_revisao": bool(pending),
+            **adjustment,
         }
         if client and pending:
             result["aviso"] = "Há atualização em revisão pelo escritório; a regra publicada pode não estar atual."

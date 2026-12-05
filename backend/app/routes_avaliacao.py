@@ -12,8 +12,10 @@ evaluation = Evaluation()
 
 def require_portfolio_access(db, user):
     dataset = load_dataset()
-    if not seeded_company_ids(db, dataset) <= set(assigned_company_ids(db, user)):
-        raise HTTPException(status_code=403, detail="Acesso não permitido à carteira da avaliação.")
+    if user.role != "admin":
+        company_ids = seeded_company_ids(db, dataset)
+        if not company_ids or not company_ids <= set(assigned_company_ids(db, user)):
+            raise HTTPException(status_code=403, detail="Acesso não permitido à carteira da avaliação.")
     return dataset
 
 

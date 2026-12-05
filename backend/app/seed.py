@@ -7,12 +7,14 @@ from uuid import uuid4
 from .db import SessionLocal, create_tables
 from .models import (
     AgentTrace,
+    AlertConfig,
     AnalysisRun,
     AmendmentLink,
     AuditEvent,
     Clause,
     Company,
     Contract,
+    DateOverride,
     Document,
     DocumentExtraction,
     DocumentFact,
@@ -25,7 +27,7 @@ from .models import (
     Supplier,
     User,
 )
-from .security import hash_password
+from .security import hash_password, verify_password
 from .storage import storage_backend
 
 _PROJECT_ROOTS = (Path(__file__).resolve().parents[2], Path(__file__).resolve().parents[1])
@@ -35,6 +37,10 @@ ROOT = next(
 )
 DATASET_PATH = ROOT / "data" / "seed" / "dataset.json"
 SEED_JUSTIFICATION = "Revisão inicial da carteira"
+
+
+class SeedCompanyConflict(RuntimeError):
+    pass
 
 
 def _iso(value):
@@ -53,13 +59,42 @@ def reset_demo(db=None):
     dataset = _load_dataset()
     try:
         create_tables()
+        seed_documents = {
+            document["key"]: entry["key"]
+            for entry in dataset["contracts"]
+            for document in entry["documents"]
+            if document.get("seed_phase") == "inicial"
+        }
+        existing_documents = db.query(Document).all()
+        seed_contract_ids = {
+            seed_documents[document.seed_key]: document.contract_id
+            for document in existing_documents if document.seed_key in seed_documents
+        }
+        company_keys = {entry["key"]: entry["company_key"] for entry in dataset["contracts"]}
+        seed_company_ids = {
+            company_keys[seed_documents[document.seed_key]]: document.company_id
+            for document in existing_documents if document.seed_key in seed_documents
+        }
+        known_seed_ids = set(seed_company_ids.values())
         company_ids = {}
         for entry in dataset["companies"]:
-            row = db.query(Company).filter_by(cnpj=entry["cnpj"]).first()
+            seed_id = seed_company_ids.get(entry["key"])
+            owner = db.query(Company).filter_by(cnpj=entry["cnpj"]).first()
+            if seed_id is not None and owner is not None and owner.id not in known_seed_ids:
+                raise SeedCompanyConflict(f"O CNPJ de demonstração {entry['cnpj']} pertence a outra empresa.")
+            row = db.get(Company, seed_id) if seed_id is not None else owner
+            if row is not None and row.cnpj != entry["cnpj"]:
+                row.cnpj = uuid4().hex
+            company_ids[entry["key"]] = row
+        db.flush()
+        for entry in dataset["companies"]:
+            row = company_ids[entry["key"]]
             if row is None:
-                row = Company(name=entry["name"], cnpj=entry["cnpj"])
+                row = Company()
                 db.add(row)
             row.name = entry["name"]
+            row.cnpj = entry["cnpj"]
+            row.active = True
             company_ids[entry["key"]] = row
         db.flush()
 
@@ -76,37 +111,34 @@ def reset_demo(db=None):
                 )
                 db.add(row)
             else:
+                if ((row.role, row.company_id, row.active) != (entry["role"], company.id if company else None, True)
+                        or not verify_password(entry["password"], row.password_hash)):
+                    row.token_version += 1
                 row.name = entry["name"]
                 row.role = entry["role"]
                 row.company_id = company.id if company else None
                 row.password_hash = hash_password(entry["password"])
+            row.active = True
             user_ids[entry["email"]] = row
             users_by_email[entry["email"]] = entry
         db.flush()
 
+        db.query(LawyerAssignment).filter(
+            LawyerAssignment.lawyer_id.in_(row.id for row in user_ids.values())
+        ).delete(synchronize_session=False)
         for lawyer in (row for row in dataset["users"] if row["role"] == "advogado"):
             user = user_ids[lawyer["email"]]
-            db.query(LawyerAssignment).filter_by(lawyer_id=user.id).delete()
             for company_key in lawyer.get("assigned_company_keys", []):
                 db.add(LawyerAssignment(
                     lawyer_id=user.id, company_id=company_ids[company_key].id
                 ))
 
-        seed_documents = {
-            document["key"]: entry["key"]
-            for entry in dataset["contracts"]
-            for document in entry["documents"]
-            if document.get("seed_phase") == "inicial"
-        }
-        existing_documents = db.query(Document).all()
-        seed_contract_ids = {
-            seed_documents[document.seed_key]: document.contract_id
-            for document in existing_documents if document.seed_key in seed_documents
-        }
         db.query(AgentTrace).delete()
         db.query(Question).delete()
         db.query(AuditEvent).delete()
         db.query(NegotiationRecord).delete()
+        db.query(DateOverride).delete()
+        db.query(AlertConfig).delete()
         db.query(Publication).delete()
         db.query(Review).delete()
         db.query(Finding).delete()

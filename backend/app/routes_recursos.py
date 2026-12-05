@@ -33,6 +33,7 @@ from .models import (
     User,
 )
 from .resolver import CATEGORIES, _evidence as resolver_evidence, resolve
+from .routes_datas_alertas import active_dates, active_notice_override, alert_items, deadline_origin, notice_deadline
 from .security import archived_document_ids, assigned_company_ids, exclude_archived_sources, get_current_user, require_role
 
 router = APIRouter()
@@ -115,7 +116,7 @@ def _faixa(dias_restantes: int) -> str:
     return ">90"
 
 
-def _compute_prazos(db: Session, user: User, horizonte: int) -> dict:
+def _compute_prazos(db: Session, user: User, horizonte: int, *, include_end_dates=False) -> dict:
     hoje = _today()
     company_ids = assigned_company_ids(db, user)
     if not company_ids:
@@ -144,6 +145,7 @@ def _compute_prazos(db: Session, user: User, horizonte: int) -> dict:
         aviso_pub = pubs.get("aviso_nao_renovacao")
         renov_pub = pubs.get("renovacao")
         findings = _latest_findings(db, contract.id) if is_internal else {}
+        overrides = {row.campo: (row, author) for row, author in active_dates(db, contract.id)}
 
         has_pending = is_internal and any(
             cat in ("renovacao", "aviso_nao_renovacao", "vigencia")
@@ -151,35 +153,36 @@ def _compute_prazos(db: Session, user: User, horizonte: int) -> dict:
             for cat, f in findings.items()
         )
 
-        calc = aviso_pub.calculation_json if aviso_pub else None
-        resultado_str = calc.get("resultado") if isinstance(calc, dict) else None
-
-        if resultado_str:
-            try:
-                data_limite = date.fromisoformat(str(resultado_str)[:10])
-            except ValueError:
-                data_limite = None
-        else:
-            data_limite = None
+        manual = overrides.get("data_limite_aviso")
+        data_limite = notice_deadline(aviso_pub, manual)
+        base_item = {
+            "contract_id": contract.id,
+            "code": contract.code,
+            "title": contract.title,
+            "supplier": suppliers.get(contract.supplier_id, ""),
+            "company": companies.get(contract.company_id, ""),
+            "empresa_id": contract.company_id,
+        }
 
         if data_limite is not None:
             dias_restantes = (data_limite - hoje).days
             if dias_restantes <= horizonte:
-                val = aviso_pub.value_json or {}
-                evidence_ids = list(
-                    dict.fromkeys(
-                        (calc.get("evidence_ids") if isinstance(calc, dict) else None)
-                        or [e.get("id") for e in (aviso_pub.evidence_json or []) if e.get("id")]
+                val = aviso_pub.value_json if aviso_pub and isinstance(aviso_pub.value_json, dict) else {}
+                evidence_ids = []
+                if not manual and aviso_pub:
+                    calc = aviso_pub.calculation_json
+                    evidence_ids = list(
+                        dict.fromkeys(
+                            (calc.get("evidence_ids") if isinstance(calc, dict) else None)
+                            or [e.get("id") for e in (aviso_pub.evidence_json or []) if e.get("id")]
+                        )
                     )
-                )
-                archived = archived_document_ids(db, contract.id)
-                evidence_ids = [item for item in evidence_ids if str(item).split(":", 1)[0] not in archived]
+                    archived = archived_document_ids(db, contract.id)
+                    evidence_ids = [item for item in evidence_ids if str(item).split(":", 1)[0] not in archived]
                 itens.append({
-                    "contract_id": contract.id,
-                    "code": contract.code,
-                    "title": contract.title,
-                    "supplier": suppliers.get(contract.supplier_id, ""),
-                    "company": companies.get(contract.company_id, ""),
+                    **base_item,
+                    "categoria": "aviso_nao_renovacao",
+                    **deadline_origin(manual),
                     "data_limite": data_limite.isoformat(),
                     "dias_restantes": dias_restantes,
                     "faixa": _faixa(dias_restantes),
@@ -217,6 +220,24 @@ def _compute_prazos(db: Session, user: User, horizonte: int) -> dict:
                 "motivo": motivo,
             })
 
+        if include_end_dates:
+            term_manual = overrides.get("termino_vigencia")
+            vigencia = pubs.get("vigencia")
+            end_value = vigencia.value_json.get("data_termino") if vigencia and isinstance(vigencia.value_json, dict) else None
+            try:
+                end_date = term_manual[0].valor if term_manual else date.fromisoformat(str(end_value)[:10])
+            except ValueError:
+                end_date = None
+            if end_date is not None and (remaining := (end_date - hoje).days) <= horizonte:
+                itens.append({
+                    **base_item,
+                    "categoria": "termino_vigencia",
+                    "data_limite": end_date.isoformat(),
+                    "dias_restantes": remaining,
+                    "faixa": _faixa(remaining),
+                    **deadline_origin(term_manual),
+                })
+
     itens.sort(key=lambda row: (row["dias_restantes"], row["code"]))
     sem_data.sort(key=lambda row: row["code"])
     return {"hoje": hoje.isoformat(), "itens": itens, "sem_data": sem_data}
@@ -241,28 +262,25 @@ def simular_alertas(
     user: User = Depends(require_role("advogado", "admin")),
 ):
     try:
-        horizonte = int(payload.get("horizonte", 30))
+        horizonte = int(payload.get("horizonte", 365))
     except (TypeError, ValueError):
         raise HTTPException(status_code=400, detail="Horizonte inválido.")
     if horizonte < 0:
         raise HTTPException(status_code=400, detail="Horizonte inválido.")
 
-    prazos = _compute_prazos(db, user, horizonte)
     enviados: list[dict] = []
 
-    for item in prazos["itens"]:
-        contract = db.query(Contract).filter_by(id=item["contract_id"], archived_at=None).first()
-        if not contract:
-            continue
+    for item in alert_items(db, user, channel="email_simulado", horizonte=horizonte):
+        company_id = item["empresa_id"]
         recipients = [
             u.email
             for u in db.query(User)
-            .filter_by(company_id=contract.company_id, role="cliente")
+            .filter_by(company_id=company_id, role="cliente")
             .order_by(User.id)
             .all()
         ]
         if not recipients:
-            recipients = [f"contato@empresa-{contract.company_id}.demo"]
+            recipients = [f"contato@empresa-{company_id}.demo"]
 
         dt_parts = item["data_limite"].split("-")
         data_br = f"{dt_parts[2]}/{dt_parts[1]}/{dt_parts[0]}" if len(dt_parts) == 3 else item["data_limite"]
@@ -270,13 +288,17 @@ def simular_alertas(
         dias_aviso = aviso.get("dias")
         unidade = aviso.get("unidade") or "corridos"
         faixa_label = "VENCIDO" if item["faixa"] == "vencido" else f"faixa {item['faixa']} dias"
+        evento = "prazo de aviso de não renovação" if item["categoria"] == "aviso_nao_renovacao" else "término da vigência"
+        detalhe = f"; antecedência contratual de {dias_aviso} dias {unidade}" if dias_aviso is not None else ""
+        if item["origem"] == "manual":
+            detalhe = f"; ajuste manual por {item['autor']}: {item['justificativa']}"
 
         assunto = f"[Klauz] Alerta de prazo ({faixa_label}): {item['code']} — {item['title']}"
         corpo = (
             f"Olá,\n\n"
             f"O contrato {item['code']} ({item['title']} — {item['supplier']}) da empresa {item['company']} "
-            f"tem data-limite para aviso de não renovação em {data_br} "
-            f"({item['dias_restantes']} dia(s) restante(s); antecedência de {dias_aviso} dias {unidade}).\n\n"
+            f"tem {evento} em {data_br} "
+            f"({item['dias_restantes']} dia(s) restante(s){detalhe}).\n\n"
             f"Alerta simulado pelo Klauz — não constitui parecer jurídico."
         )
 
@@ -286,21 +308,25 @@ def simular_alertas(
                 "assunto": assunto,
                 "corpo": corpo,
                 "contract_code": item["code"],
+                "categoria": item["categoria"],
+                "antecedencia_aplicada": item["antecedencia_aplicada"],
+                **{key: item[key] for key in ("origem", "justificativa", "autor") if key in item},
             })
             db.add(
                 AuditEvent(
                     entity="contract",
-                    entity_id=contract.id,
+                    entity_id=item["contract_id"],
                     action="alerta_simulado",
                     actor_id=user.id,
                     data_json={
-                        "contract_id": contract.id,
+                        "contract_id": item["contract_id"],
                         "contract_code": item["code"],
-                        "company_id": contract.company_id,
+                        "company_id": company_id,
                         "para": recipient,
                         "horizonte": horizonte,
                         "data_limite": item["data_limite"],
                         "dias_restantes": item["dias_restantes"],
+                        "antecedencia_aplicada": item["antecedencia_aplicada"],
                     },
                 )
             )
@@ -344,6 +370,7 @@ def _build_contract_pdf(
     publications: dict[str, Publication],
     documents: list[Document],
     hoje: date,
+    manual_notice=None,
 ) -> bytes:
     buffer = io.BytesIO()
     visible_document_ids = {str(document.id) for document in documents}
@@ -395,9 +422,10 @@ def _build_contract_pdf(
     ]
 
     aviso_pub = publications.get("aviso_nao_renovacao")
-    deadline_str = None
-    if aviso_pub and isinstance(aviso_pub.calculation_json, dict):
-        deadline_str = aviso_pub.calculation_json.get("resultado")
+    deadline = notice_deadline(aviso_pub, manual_notice)
+    deadline_str = deadline.isoformat() if deadline else "Sem data calculada"
+    if manual_notice:
+        deadline_str += " (manual)"
 
     meta_rows = [
         ["Empresa", company_name, "Fornecedor", supplier_name],
@@ -406,7 +434,7 @@ def _build_contract_pdf(
             f"{contract.start_date.isoformat() if contract.start_date else '-'} a "
             f"{contract.end_date.isoformat() if contract.end_date else '-'}",
             "Data-limite aviso",
-            deadline_str or "Sem data calculada",
+            deadline_str,
         ],
         ["Data do relatório", hoje.isoformat(), "Regras publicadas", str(len(publications))],
     ]
@@ -424,6 +452,9 @@ def _build_contract_pdf(
         ])
     )
     story.append(meta_table)
+    if manual_notice:
+        origin = deadline_origin(manual_notice)
+        story.append(Paragraph(escape(f"Ajuste manual por {origin['autor']}: {origin['justificativa']}"), body_style))
 
     story.append(Paragraph("Regras Publicadas e Evidências Literais", h2_style))
     if not publications:
@@ -436,7 +467,9 @@ def _build_contract_pdf(
             label = CATEGORY_LABELS.get(category, category)
             val_text = _format_rule_value(category, pub.value_json)
             story.append(Paragraph(f"<b>{escape(label)}:</b> {escape(val_text)}", body_style))
-            if pub.calculation_json and pub.calculation_json.get("resultado"):
+            if (not manual_notice or category != "aviso_nao_renovacao") and (
+                isinstance(pub.calculation_json, dict) and pub.calculation_json.get("resultado")
+            ):
                 calc = pub.calculation_json
                 story.append(
                     Paragraph(
@@ -545,6 +578,7 @@ def contract_relatorio_pdf(
         publications=publications,
         documents=visible_docs,
         hoje=_today(),
+        manual_notice=active_notice_override(db, contract.id),
     )
     safe_code = re.sub(r"[^A-Za-z0-9._-]", "_", contract.code)
     return StreamingResponse(
