@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Download, FileArchive, FileSpreadsheet } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ApiError, downloadApi } from "./api";
+import { downloadApi } from "./api";
 import { LoadNotice, SectionIntro } from "./ExtensionUi";
 import type { User } from "./extensionsApi";
 import { useWorkspacePortfolio } from "./PortfolioData";
@@ -32,16 +32,12 @@ export default function DataExport({ user }: { user: User }) {
   const canDownload = scope === "carteira" || (scope === "empresa" ? Boolean(selectedCompany) : Boolean(selectedContract));
   const tables = { ...baseTables, ...(user.role !== "cliente" ? officeTables : {}), ...(user.role === "admin" ? adminTables : {}) };
   const download = useMutation({
-    mutationFn: async (table?: string) => {
-      const filters = new URLSearchParams({ escopo: scope, incluir_pdfs: String(!table && includePdfs) });
+    mutationFn: (table?: string) => {
+      const filters = new URLSearchParams({ escopo: scope });
+      if (!table) filters.set("incluir_pdfs", String(includePdfs));
       if (scope === "empresa" && selectedCompany) filters.set("empresa_id", String(selectedCompany.id));
       if (scope === "contrato" && selectedContract) filters.set("contrato_id", String(selectedContract.id));
-      try {
-        await downloadApi(`/exportacao${table ? `/${table}.csv` : ""}?${filters}`, table ? `klauz-${table}.csv` : "klauz-exportacao.zip");
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 404) throw new Error("Exportação indisponível para esta seleção. Confira o escopo ou tente novamente mais tarde.");
-        throw error;
-      }
+      return downloadApi(`/exportacao${table ? `/${table}.csv` : ""}?${filters}`, table ? `klauz-${table}.csv` : "klauz-exportacao.zip");
     },
   });
   return <div className="grid extension-page">
