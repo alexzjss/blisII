@@ -198,19 +198,6 @@ def _seed_demo_extras(db, contract_rows, user_ids):
             visibility=visibility,
         ))
 
-    deadline = (aurora_notice[0].calculation_json or {}).get("resultado")
-    try:
-        manual_date = date.fromisoformat(str(deadline)[:10])
-    except ValueError:
-        manual_date = aurora_beta.end_date - timedelta(days=90)
-    db.add(DateOverride(
-        contract_id=aurora_beta.id,
-        company_id=aurora_beta.company_id,
-        author_id=lawyer.id,
-        campo="data_limite_aviso",
-        valor=manual_date,
-        justificativa="Prorrogação acordada por e-mail com o fornecedor em 20/11/2026",
-    ))
     db.add_all([
         AlertConfig(
             user_id=lawyer.id, company_id=None,

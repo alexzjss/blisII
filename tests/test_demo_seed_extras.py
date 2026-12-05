@@ -8,7 +8,6 @@ from backend.app.models import (
     AuditEvent,
     Company,
     Contract,
-    DateOverride,
     Document,
     NegotiationRecord,
     Publication,
@@ -26,7 +25,6 @@ def _counts(db):
             AgentTrace,
             AlertConfig,
             AuditEvent,
-            DateOverride,
             NegotiationRecord,
             Question,
         )
@@ -80,15 +78,6 @@ def test_demo_extras_are_seeded_idempotently_and_scoped(seeded_api):
         assert sum(row.visibility == "interno" for row in aurora_negotiations) == 1
         assert len(horizonte_negotiations) == 2
         assert {row.visibility for row in horizonte_negotiations} == {"interno", "compartilhado"}
-
-        manual_date = db.query(DateOverride).filter_by(
-            company_id=aurora.id, campo="data_limite_aviso", revoked_at=None
-        ).one()
-        assert db.get(Contract, manual_date.contract_id).code == "CT-AUR-002"
-        assert manual_date.author_id == helena.id and len(manual_date.justificativa) >= 10
-        assert not db.query(DateOverride).filter_by(
-            contract_id=db.query(Contract).filter_by(code="CT-AUR-001").one().id
-        ).first()
 
         assert db.query(AlertConfig).filter_by(
             user_id=helena.id, company_id=None

@@ -8,7 +8,7 @@ from pypdf import PdfReader
 from backend.app.agent import execute_tool
 from backend.app.contract_metadata import populate_metadata
 from backend.app.models import (
-    AlertConfig, AnalysisRun, AuditEvent, Company, Contract, DateOverride, Document, DocumentFact, Finding, User,
+    AlertConfig, AnalysisRun, AuditEvent, Company, Contract, Document, DocumentFact, Finding, User,
 )
 from test_admin import login, seeded_api
 
@@ -146,8 +146,6 @@ def test_end_date_override_uses_existing_recalculation_and_reset(seeded_api):
         assert admin.put("/api/alertas/config", json=_config()).status_code == 200
         assert admin.post("/api/admin/reset-demo").status_code == 200
         with factory() as db:
-            seeded_override = db.query(DateOverride).one()
-            assert db.get(Contract, seeded_override.contract_id).code == "CT-AUR-002"
             assert db.query(AlertConfig).count() == 2
             assert db.get(Contract, contract_id).end_date == base
 
