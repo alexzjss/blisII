@@ -8,6 +8,7 @@ from backend.app.db import create_tables, get_db
 from backend.app.main import create_app
 from backend.app.models import AuditEvent, Company, Contract, User
 from backend.app.seed import _load_dataset, reset_demo
+from backend.app.security import decode_mcp_token
 
 
 @pytest.fixture
@@ -89,12 +90,24 @@ def test_user_lifecycle_and_no_password_in_responses_or_audit(seeded_api):
         duplicate = admin.post("/api/admin/usuarios", json={**payload, "email": payload["email"].upper()})
         assert duplicate.status_code == 409
         assert login(auth, payload["email"], password).status_code == 200
+        mcp_token = auth.post("/api/mcp/token").json()["token"]
+        with factory() as db:
+            assert decode_mcp_token(mcp_token, db).id == user_id
         path = f"/api/admin/usuarios/{user_id}"
         updated = admin.post(f"{path}/redefinir-senha")
         assert updated.status_code == 200 and updated.json().keys() == {"senha_temporaria"}
         temporary = updated.json()["senha_temporaria"]
         assert len(temporary) >= 8 and temporary != password
+        assert auth.get("/api/me").status_code == 401
+        with factory() as db:
+            assert decode_mcp_token(mcp_token, db) is None
         assert login(auth, payload["email"], password).status_code == 401
+        assert login(auth, payload["email"], temporary).status_code == 200
+        mcp_token = auth.post("/api/mcp/token").json()["token"]
+        assert admin.patch(path, json={"perfil": "admin"}).status_code == 200
+        assert auth.get("/api/me").status_code == 401
+        with factory() as db:
+            assert decode_mcp_token(mcp_token, db) is None
         assert login(auth, payload["email"], temporary).status_code == 200
         assert admin.patch(path, json={"ativo": False}).json()["ativo"] is False
         assert login(auth, payload["email"], temporary).status_code == 401
@@ -160,5 +173,6 @@ def test_active_migration_marks_existing_records_active():
         with engine.connect() as connection:
             for table in ("companies", "users"):
                 assert connection.exec_driver_sql(f"SELECT active FROM {table}").scalar_one() == 1
+            assert connection.exec_driver_sql("SELECT token_version FROM users").scalar_one() == 0
     finally:
         engine.dispose()

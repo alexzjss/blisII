@@ -39,6 +39,8 @@ def create_tables(target_engine=None):
         for table in ("companies", "users"):
             if "active" not in {column["name"] for column in inspector.get_columns(table)}:
                 connection.execute(text(f"ALTER TABLE {table} ADD COLUMN active BOOLEAN NOT NULL DEFAULT TRUE"))
+        if "token_version" not in {column["name"] for column in inspector.get_columns("users")}:
+            connection.execute(text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0"))
 
         suppliers = {column["name"] for column in inspector.get_columns("suppliers")}
         if "cnpj" not in suppliers:

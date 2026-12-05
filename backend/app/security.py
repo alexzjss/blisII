@@ -37,7 +37,8 @@ def can_authenticate(db: Session, user: User | None) -> bool:
 def create_token(user):
     now = datetime.now(timezone.utc)
     return jwt.encode(
-        {"sub": str(user.id), "role": user.role, "iat": now, "exp": now + timedelta(hours=12)},
+        {"sub": str(user.id), "role": user.role, "ver": user.token_version,
+         "iat": now, "exp": now + timedelta(hours=12)},
         JWT_SECRET,
         algorithm=JWT_ALGORITHM,
     )
@@ -49,6 +50,7 @@ def create_mcp_token(user):
         {
             "sub": str(user.id),
             "role": user.role,
+            "ver": user.token_version,
             "scope": "mcp",
             "iat": now,
             "exp": now + timedelta(hours=MCP_TOKEN_TTL_HOURS),
@@ -69,7 +71,7 @@ def decode_mcp_token(token: str, db: Session):
     except (jwt.PyJWTError, ValueError, KeyError):
         return None
     user = db.get(User, user_id)
-    return user if can_authenticate(db, user) else None
+    return user if can_authenticate(db, user) and payload.get("ver", 0) == user.token_version else None
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)):
@@ -86,7 +88,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
     except (jwt.PyJWTError, ValueError, KeyError):
         raise HTTPException(status_code=401, detail="Sessão inválida ou expirada.")
     user = db.query(User).filter_by(id=user_id).first()
-    if not can_authenticate(db, user):
+    if not can_authenticate(db, user) or payload.get("ver", 0) != user.token_version:
         raise HTTPException(status_code=401, detail="Sessão inválida ou expirada.")
     return user
 

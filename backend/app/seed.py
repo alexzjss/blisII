@@ -27,7 +27,7 @@ from .models import (
     Supplier,
     User,
 )
-from .security import hash_password
+from .security import hash_password, verify_password
 from .storage import storage_backend
 
 _PROJECT_ROOTS = (Path(__file__).resolve().parents[2], Path(__file__).resolve().parents[1])
@@ -106,6 +106,9 @@ def reset_demo(db=None):
                 )
                 db.add(row)
             else:
+                if ((row.role, row.company_id, row.active) != (entry["role"], company.id if company else None, True)
+                        or not verify_password(entry["password"], row.password_hash)):
+                    row.token_version += 1
                 row.name = entry["name"]
                 row.role = entry["role"]
                 row.company_id = company.id if company else None

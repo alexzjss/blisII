@@ -207,6 +207,8 @@ def edit_usuario(usuario_id: int, payload: UsuarioEdit, db: Session = Depends(ge
     _validate_company(db, role, company_id)
     if target.role == "advogado" and role != "advogado":
         db.query(LawyerAssignment).filter_by(lawyer_id=target.id).delete()
+    if (role, active, company_id) != (target.role, target.active, target.company_id):
+        target.token_version += 1
     target.name = changes.get("nome", target.name)
     target.role, target.active, target.company_id = role, active, company_id
     _audit(db, user, "user", target.id, "usuario_alterado", **changes)
@@ -216,9 +218,12 @@ def edit_usuario(usuario_id: int, payload: UsuarioEdit, db: Session = Depends(ge
 
 @router.post("/usuarios/{usuario_id}/redefinir-senha")
 def reset_password(usuario_id: int, db: Session = Depends(get_db), user: User = Depends(admin)):
-    target = _get(db, User, usuario_id)
+    target = db.get(User, usuario_id, with_for_update=True, populate_existing=True)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Recurso não encontrado.")
     temporary = secrets.token_urlsafe(18)
     target.password_hash = hash_password(temporary)
+    target.token_version += 1
     _audit(db, user, "user", target.id, "senha_redefinida")
     db.commit()
     return {"senha_temporaria": temporary}
