@@ -434,7 +434,7 @@ function ContractPage({ user }: { user: User }) {
     {!isClient && contract.documents?.some((doc: any) => doc.processing_status === "erro") && <div className="alert error" role="alert"><p>Não foi possível processar um documento. Veja os detalhes na aba Documentos.</p></div>}
     <div className="tabs" role="tablist">{tabs.map((item) => <button key={item} className={cx("tab", tab === item && "active")} onClick={() => setTab(item)} role="tab" aria-selected={tab === item}>{item}</button>)}</div>
     {tab === "Resumo" && <><NoticeChain contract={contract} finding={findings.find((item: any) => item.category === "aviso_nao_renovacao")} isClient={isClient} onReview={() => setTab("Achados")} /><ContractSummary contract={contract} isClient={isClient} /></>}
-    {tab === "Comparar versões" && <ComparisonPanel user={user} contractId={contract.id} code={contract.code} formatRule={formatRule} />}
+    {tab === "Comparar versões" && <ComparisonPanel user={user} contractId={contract.id} code={contract.code} publications={contract.publications || []} formatRule={formatRule} />}
     {tab === "Achados" && !isClient && <FindingsPanel contract={contract} findings={findings} onChanged={refresh} />}
     {tab === "Documentos" && <DocumentsPanel contract={contract} isClient={isClient} onChanged={refresh} />}
     {tab === "Histórico" && <HistoryPanel contractId={id} publications={contract.publications || []} isClient={isClient} />}
