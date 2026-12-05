@@ -3,7 +3,7 @@ import { delay, jsonPost, type DemoRole } from "./demoApi";
 import { demoSteps, resetDemo, type Context } from "./demoSteps";
 import type { Evidence } from "./extensionsApi";
 
-export type TourContext = Context & { questionId?: number };
+export type TourContext = Context & { questionId?: number; publishedNotice?: boolean };
 type Step = {
   perfil: DemoRole;
   rota: (c: TourContext) => string;
@@ -11,15 +11,15 @@ type Step = {
   titulo: string;
   texto: string;
   acao?: (c: TourContext) => Promise<string | void>;
-  apresentar?: (c: TourContext, signal: AbortSignal) => Promise<void>;
+  apresentar?: (c: TourContext, signal: AbortSignal) => Promise<HTMLElement | void>;
 };
 const step = (data: Step) => ({
   ...data,
   async show(c: TourContext, signal: AbortSignal) {
     const route = data.rota(c);
     await waitFor(() => location.pathname + location.search === route ? document.querySelector("main") : null, signal, route);
-    await data.apresentar?.(c, signal);
-    return find(data.seletor, signal);
+    const presented = await data.apresentar?.(c, signal);
+    return presented ?? find(data.seletor, signal);
   },
 });
 const on = (route: string) => () => route;
@@ -83,20 +83,29 @@ export const tourSteps = [
     texto: "O assistente responde ao vivo com base no contrato autorizado. A resposta traz uma citação que pode ser aberta para conferência.",
     async apresentar(c, signal) {
       if (!document.querySelector(".assistant-sheet[open]")) (await find(".assistant-launcher", signal)).click();
-      if (!document.querySelector(".assistant-sheet[open] .message[data-trace]")) {
-        const input = await find(".assistant-sheet[open] .chat-input input", signal) as HTMLInputElement;
-        fill(input, "Qual é o prazo de aviso de não renovação do CT-AUR-001? Informe o número de dias e cite a fonte publicada.");
-        const button = await waitFor(() => document.querySelector<HTMLButtonElement>(".assistant-sheet[open] .chat-input button:not(:disabled)"), signal, "Enviar pergunta ao assistente");
-        button.click();
+      const replies = () => Array.from(document.querySelectorAll<HTMLElement>(
+        ".assistant-sheet[open] .message.assistant[data-trace], .assistant-sheet[open] .message.assistant:has(.chat-unavailable)",
+      ));
+      const prior = replies();
+      const verified = prior.find((answer) => c.trace != null && Number(answer.dataset.trace) === c.trace);
+      if (verified) return verified;
+      const input = await find(".assistant-sheet[open] .chat-input input", signal) as HTMLInputElement;
+      fill(input, "Qual é o prazo de aviso de não renovação do CT-AUR-001? Informe o número de dias e cite a fonte publicada.");
+      const button = await waitFor(() => document.querySelector<HTMLButtonElement>(".assistant-sheet[open] .chat-input button:not(:disabled)"), signal, "Enviar pergunta ao assistente");
+      button.click();
+      const answer = await waitFor(() => replies().find((reply) => !prior.includes(reply)) ?? null, signal, "Nova resposta do assistente", 90000);
+      if (answer.querySelector(".chat-unavailable")) throw new Error("O assistente está indisponível. Tente novamente.");
+      if (!answer.querySelector(".citation-chip") || !answer.textContent?.includes("30 dias") || !answer.textContent.includes("Resposta verificada")) {
+        throw new Error("A resposta não confirmou os 30 dias com verificação.");
       }
-      const answer = await waitFor(() => document.querySelector<HTMLElement>(".assistant-sheet[open] .message[data-trace]:has(.citation-chip)"), signal, "Resposta com fonte", 90000);
       c.trace = Number(answer.dataset.trace);
-      if (!answer.textContent?.includes("30 dias") || !answer.textContent.includes("Resposta verificada")) throw new Error("A resposta não confirmou os 30 dias com verificação.");
+      return answer;
     } }),
   step({ perfil: "aurora", rota: question, seletor: ".library-question",
     titulo: "Uma dúvida chega ao escritório",
     texto: "A equipe pede confirmação sobre o prazo. A dúvida fica vinculada ao contrato e à trilha da conversa com a IA.",
     async acao(c) {
+      if (c.questionId != null) return;
       const result = await api<{ id: number }>("/questions", jsonPost({
         contract_id: c.contract, agent_trace_id: c.trace, text: "O escritório pode confirmar o prazo vigente para avisar a não renovação do contrato Alfa?"
       }));
@@ -123,17 +132,26 @@ export const tourSteps = [
   step({ perfil: "helena", rota: on("/revisoes"), seletor: ".library-grid > section:nth-child(2) .library-row",
     titulo: "Helena revisa e publica com a fonte",
     texto: "O escritório confirma os 60 dias no aditivo assinado e publica a conclusão e a evidência para a Aurora.",
-    acao: useExisting(6) }),
+    async acao(c) {
+      await useExisting(6)(c);
+      c.publishedNotice = true;
+    } }),
   step({ perfil: "helena", rota: question, seletor: ".library-question .extension-box",
     titulo: "O escritório responde à Aurora",
-    texto: "Helena responde à dúvida com o novo prazo e anexa a evidência que a Aurora já tem permissão para consultar.",
+    texto: "Helena responde à dúvida. Quando o prazo já foi publicado, a resposta inclui a conclusão e a fonte compartilhada.",
     async acao(c) {
-      const detail = await api<{ rules: Record<string, { evidence: Evidence[] }> }>(contract(c).replace("/contratos/", "/contracts/"));
-      const evidence = detail.rules.aviso_nao_renovacao?.evidence.find((item) => item.quote_verified);
-      if (!evidence) throw new Error("A publicação não retornou uma fonte verificada.");
+      question(c);
+      let evidence: Evidence | undefined;
+      if (c.publishedNotice) {
+        const detail = await api<{ rules: Record<string, { evidence: Evidence[] }> }>(contract(c).replace("/contratos/", "/contracts/"));
+        evidence = detail.rules.aviso_nao_renovacao?.evidence.find((item) => item.quote_verified);
+        if (!evidence) throw new Error("A publicação não retornou uma fonte verificada.");
+      }
       await api(`/questions/${c.questionId}/answer`, jsonPost({
-        answer: "Confirmamos: o prazo publicado para aviso de não renovação do contrato Alfa é de 60 dias, conforme o aditivo formalizado.",
-        evidence_ids: [evidence.id],
+        answer: c.publishedNotice
+          ? "Confirmamos: o prazo publicado para aviso de não renovação do contrato Alfa é de 60 dias, conforme o aditivo formalizado."
+          : "Recebemos sua dúvida. Consulte a conclusão vigente na carteira; o escritório informará quando houver uma atualização publicada.",
+        evidence_ids: evidence ? [evidence.id] : [],
       }));
     } }),
   step({ perfil: "helena", rota: on("/prazos"), seletor: ".workspace-calendar",
@@ -173,5 +191,5 @@ export const tourSteps = [
     } }),
   step({ perfil: "aurora", rota: question, seletor: ".library-question .extension-box",
     titulo: "A resposta do escritório está disponível",
-    texto: "A Aurora vê a dúvida marcada como respondida, a confirmação dos 60 dias e a fonte compartilhada pelo escritório." }),
+    texto: "A Aurora vê a dúvida marcada como respondida e pode consultar o retorno do escritório." }),
 ];
