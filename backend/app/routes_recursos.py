@@ -592,18 +592,21 @@ def _published_comparison(db: Session, contract: Contract, documents: list[Docum
         for publication in publications:
             if publication.category != category:
                 continue
-            evidence = publication.evidence_json or []
-            visible = [item for item in evidence if str(item.get("document_id")) in shared]
+            visible = [
+                item for item in publication.evidence_json or []
+                if str(item.get("document_id")) in shared
+            ]
+            if not visible:
+                continue
             cited_ids.update(str(item["document_id"]) for item in visible)
             applied = publication.id == latest.id
             if applied:
                 applied_ids.update(str(item["document_id"]) for item in visible)
-            if not evidence or str(evidence[0].get("document_id")) not in shared:
-                continue
+            source = visible[0]
             versions.append({
-                "document_id": shared[str(evidence[0]["document_id"])].id,
+                "document_id": shared[str(source["document_id"])].id,
                 "valor": publication.value_json,
-                "evidence": _normalize_evidence(evidence[0]),
+                "evidence": _normalize_evidence(source),
                 "aplicada": applied,
                 "motivo": None if applied else "Publicação anterior",
             })

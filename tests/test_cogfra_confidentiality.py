@@ -46,6 +46,32 @@ def test_client_comparison_uses_published_values_and_quotes(recursos_env):
     }
 
 
+def test_client_comparison_uses_visible_source_after_primary_source_is_archived(recursos_env):
+    db = recursos_env["db"]
+    contract = recursos_env["ct_aur_009"]
+    primary = recursos_env["doc_009_internal"]
+    visible = recursos_env["doc_009_shared"]
+    primary.visibility = "compartilhado"
+    primary.archived_at = datetime.now(timezone.utc)
+    published = db.query(Publication).filter_by(contract_id=contract.id).one()
+    published.evidence_json = [
+        {"id": f"{primary.id}:1:Cláusula 1", "document_id": primary.id, "quote": "Fonte arquivada"},
+        recursos_env["ev_009"],
+    ]
+    db.commit()
+
+    with TestClient(recursos_env["app"]) as client:
+        _login(client, "compras@aurora.demo")
+        response = client.get(f"/api/contracts/{contract.id}/comparacao")
+    assert response.status_code == 200
+    payload = response.json()
+    assert [row["document_id"] for row in payload["documentos"]] == [visible.id]
+    version, = payload["categorias"][0]["versoes"]
+    assert version["aplicada"] is True
+    assert version["document_id"] == visible.id
+    assert version["evidence"]["id"] == recursos_env["ev_009"]["id"]
+
+
 def test_question_evidence_requires_visible_publication_on_write_and_read(recursos_env):
     db = recursos_env["db"]
     contract = recursos_env["ct_aur_009"]
