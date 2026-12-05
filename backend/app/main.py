@@ -10,7 +10,10 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
-from . import agent, mcp_server, routes_exportacao, routes_ics_busca, routes_painel, routes_recursos
+from . import (
+    agent, mcp_server, routes_admin, routes_datas_alertas, routes_exportacao,
+    routes_ics_busca, routes_painel, routes_recursos,
+)
 from .db import create_tables, get_db
 from .document_upload import enqueue_upload
 from .extraction import quote_range
@@ -30,6 +33,7 @@ from .models import (
 from .security import (
     archived_document_ids,
     assigned_company_ids,
+    can_authenticate,
     create_token,
     exclude_archived_sources,
     get_current_user,
@@ -203,7 +207,7 @@ def create_app(start_worker=True, initialize_db=True):
         email = str(payload.get("email", "")).strip().lower()
         password = str(payload.get("password", ""))
         user = db.query(User).filter(User.email == email).first()
-        if not user or not verify_password(password, user.password_hash):
+        if not can_authenticate(db, user) or not verify_password(password, user.password_hash):
             raise HTTPException(status_code=401, detail="E-mail ou senha inválidos.")
         token = create_token(user)
         response.set_cookie(
@@ -546,6 +550,8 @@ def create_app(start_worker=True, initialize_db=True):
     api.include_router(contratos_router(contract_detail))
     api.include_router(documents_router)
     api.include_router(routes_ics_busca.router)
+    api.include_router(routes_admin.router)
+    api.include_router(routes_datas_alertas.router)
     api.include_router(mcp_server.router)
     mcp_holder["mcp"] = mcp_server.mount_mcp_server(api)
 

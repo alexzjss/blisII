@@ -11,6 +11,7 @@ from . import agent
 from .db import get_db
 from .models import Company, Contract, Document, Publication, Question, Supplier, User
 from .routes_contratos import get_contract
+from .routes_datas_alertas import active_dates, alert_configs, deadline_origin, effective_config, notice_deadline
 from .routes_recursos import _current_publications, _format_rule_value, _today
 from .security import (
     archived_document_ids,
@@ -83,29 +84,35 @@ def _build_vevent_lines(
     user: User,
     contract: Contract,
     supplier_name: str,
-    pub: Publication,
+    pub: Publication | None,
     data_limite: date,
     dtstamp: str,
+    manual,
+    antecedencias: list[int],
 ) -> list[str]:
-    calc = pub.calculation_json if isinstance(pub.calculation_json, dict) else {}
-    val = pub.value_json if isinstance(pub.value_json, dict) else {}
-    rule_text = _format_rule_value(pub.category, val)
     summary = (
         f"Prazo de aviso — {contract.code} ({supplier_name})"
         if supplier_name
         else f"Prazo de aviso — {contract.code}"
     )
 
-    desc_parts = [f"Regra: Aviso de não renovação — {rule_text}"]
-    if calc.get("data_base"):
-        desc_parts.append(f"Data-base: {calc['data_base']}")
-    antecedencia = calc.get("antecedencia", val.get("dias", val.get("notice_days")))
-    unidade = calc.get("unidade", val.get("unidade", val.get("unit"))) or ""
-    if antecedencia is not None:
-        desc_parts.append(f"Antecedência: {antecedencia} dias {unidade}".strip())
+    desc_parts = []
+    if manual:
+        origin = deadline_origin(manual)
+        desc_parts.append(f"Ajuste manual por {origin['autor']}: {origin['justificativa']}")
+    elif pub:
+        calc = pub.calculation_json if isinstance(pub.calculation_json, dict) else {}
+        val = pub.value_json if isinstance(pub.value_json, dict) else {}
+        desc_parts.append(f"Regra: Aviso de não renovação — {_format_rule_value(pub.category, val)}")
+        if calc.get("data_base"):
+            desc_parts.append(f"Data-base: {calc['data_base']}")
+        antecedencia = calc.get("antecedencia", val.get("dias", val.get("notice_days")))
+        unidade = calc.get("unidade", val.get("unidade", val.get("unit"))) or ""
+        if antecedencia is not None:
+            desc_parts.append(f"Antecedência: {antecedencia} dias {unidade}".strip())
     desc_parts.append(f"Data-limite: {data_limite.isoformat()}")
 
-    evidence_items = _visible_evidence_for_ics(db, user, contract, pub)
+    evidence_items = _visible_evidence_for_ics(db, user, contract, pub) if pub and not manual else []
     for ev in evidence_items:
         doc_title = ev.get("document_title") or "Documento"
         page = ev.get("page") or "?"
@@ -120,11 +127,11 @@ def _build_vevent_lines(
     description = "\n".join(desc_parts)
 
     uid_code = re.sub(r"[^A-Za-z0-9._-]+", "-", contract.code)
-    uid = f"klauz-{uid_code}-{pub.category}-{data_limite.isoformat()}@klauz"
+    uid = f"klauz-{uid_code}-aviso_nao_renovacao-{data_limite.isoformat()}@klauz"
     dtstart = data_limite.strftime("%Y%m%d")
     dtend = (data_limite + timedelta(days=1)).strftime("%Y%m%d")
 
-    return [
+    lines = [
         "BEGIN:VEVENT",
         f"UID:{uid}",
         f"DTSTAMP:{dtstamp}",
@@ -132,13 +139,16 @@ def _build_vevent_lines(
         f"DTEND;VALUE=DATE:{dtend}",
         f"SUMMARY:{_ics_escape(summary)}",
         f"DESCRIPTION:{_ics_escape(description)}",
-        "BEGIN:VALARM",
-        "ACTION:DISPLAY",
-        f"DESCRIPTION:{_ics_escape(f'Lembrete: {summary}')}",
-        "TRIGGER:-P7D",
-        "END:VALARM",
-        "END:VEVENT",
     ]
+    for n in antecedencias:
+        lines.extend([
+            "BEGIN:VALARM",
+            "ACTION:DISPLAY",
+            f"DESCRIPTION:{_ics_escape(f'Lembrete: {summary}')}",
+            f"TRIGGER:-P{n}D",
+            "END:VALARM",
+        ])
+    return [*lines, "END:VEVENT"]
 
 
 def _render_ics(
@@ -158,21 +168,20 @@ def _render_ics(
     )
 
     events: list[tuple[date, str, list[str]]] = []
+    configs = alert_configs(db, user)
     for contract in contracts:
         pubs = _current_publications(db, contract.id)
         aviso_pub = pubs.get("aviso_nao_renovacao")
-        if not aviso_pub:
-            continue
-        calc = aviso_pub.calculation_json if isinstance(aviso_pub.calculation_json, dict) else None
-        resultado_str = calc.get("resultado") if calc else None
-        if not resultado_str:
-            continue
-        try:
-            data_limite = date.fromisoformat(str(resultado_str)[:10])
-        except ValueError:
+        manual = next(((row, name) for row, name in active_dates(db, contract.id)
+                       if row.campo == "data_limite_aviso"), None)
+        data_limite = notice_deadline(aviso_pub, manual)
+        if data_limite is None:
             continue
         if horizonte is not None and (data_limite - hoje).days > horizonte:
             continue
+        config = effective_config(configs, contract.company_id)
+        antecedencias = (config["antecedencias"]
+                         if config["ativo"] and "aviso_nao_renovacao" in config["categorias"] else [])
         vevent = _build_vevent_lines(
             db,
             user,
@@ -181,6 +190,8 @@ def _render_ics(
             aviso_pub,
             data_limite,
             dtstamp,
+            manual,
+            antecedencias,
         )
         events.append((data_limite, contract.code, vevent))
 

@@ -73,6 +73,7 @@ def painel(
                 "empresa": companies[contract.company_id].name,
                 "resumo": f"Prazo de aviso até {item['data_limite']}",
                 "criado_em": item["data_limite"], "link": f"/contratos/{contract.id}",
+                **{key: item[key] for key in ("origem", "justificativa", "autor") if key in item},
             }))
     docs = db.query(Document).filter(
         Document.company_id.in_(company_ids), Document.archived_at.is_(None),

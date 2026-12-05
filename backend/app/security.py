@@ -25,6 +25,15 @@ def verify_password(password, hashed):
         return False
 
 
+def can_authenticate(db: Session, user: User | None) -> bool:
+    if not user or not user.active:
+        return False
+    if user.role == "cliente":
+        company = db.get(Company, user.company_id) if user.company_id is not None else None
+        return bool(company and company.active)
+    return True
+
+
 def create_token(user):
     now = datetime.now(timezone.utc)
     return jwt.encode(
@@ -59,7 +68,8 @@ def decode_mcp_token(token: str, db: Session):
         user_id = int(payload["sub"])
     except (jwt.PyJWTError, ValueError, KeyError):
         return None
-    return db.query(User).filter_by(id=user_id).first()
+    user = db.get(User, user_id)
+    return user if can_authenticate(db, user) else None
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)):
@@ -76,7 +86,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
     except (jwt.PyJWTError, ValueError, KeyError):
         raise HTTPException(status_code=401, detail="Sessão inválida ou expirada.")
     user = db.query(User).filter_by(id=user_id).first()
-    if not user:
+    if not can_authenticate(db, user):
         raise HTTPException(status_code=401, detail="Sessão inválida ou expirada.")
     return user
 

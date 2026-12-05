@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from .contract_metadata import supplier_by_name
 from .db import get_db
 from .document_upload import enqueue_upload
-from .models import AuditEvent, Company, Contract, Document, Supplier, User
+from .models import AuditEvent, Company, Contract, DateOverride, Document, Supplier, User
 from .security import assigned_company_ids, require_role, visible_company
 from .worker import _analyze_contract
 
@@ -22,6 +22,7 @@ editors = require_role("advogado", "admin")
 CONTRACT_STAGES = (
     "cadastro", "negociacao", "aguardando_formalizacao", "vigente", "encerrado"
 )
+DATE_FIELDS = {"inicio_vigencia": "start_date", "termino_vigencia": "end_date"}
 
 
 class ContractEdit(BaseModel):
@@ -73,6 +74,24 @@ def _flush_contract(db, contract):
         db.flush([contract])
     except IntegrityError as exc:
         raise HTTPException(status_code=409, detail="Código já utilizado nesta empresa.") from exc
+
+
+def set_contract_date(contract, field, value, *, override=True):
+    fields = list(contract.date_overrides or [])
+    if override and field not in fields:
+        fields.append(field)
+    if not override and field in fields:
+        fields.remove(field)
+    contract.date_overrides = fields
+    setattr(contract, field, value)
+
+
+def finish_contract_edit(db, contract, *, recalculate):
+    if recalculate:
+        db.flush()
+        _analyze_contract(db, contract)
+    else:
+        db.commit()
 
 
 def create_contract_record(db, user, company, *, code=None, title=None, supplier=None,
@@ -134,6 +153,11 @@ def contratos_router(contract_detail):
         contract.metadata_pending = [key for key in contract.metadata_pending or [] if key not in fields]
         analysis_needed = False
         stage_changed = False
+        if {"start_date", "end_date"}.intersection(fields):
+            for row in db.query(DateOverride).filter_by(contract_id=contract.id, revoked_at=None):
+                field = DATE_FIELDS.get(row.campo)
+                if field in fields and fields[field] != row.valor:
+                    raise HTTPException(status_code=409, detail="Altere a data pelo ajuste manual vigente.")
         for key, value in fields.items():
             if key == "supplier":
                 supplier = supplier_by_name(db, value)
@@ -154,18 +178,15 @@ def contratos_router(contract_detail):
                     contract.code = value
             else:
                 if key in ("start_date", "end_date") and getattr(contract, key) != value:
-                    contract.date_overrides = list(dict.fromkeys([*(contract.date_overrides or []), key]))
+                    set_contract_date(contract, key, value)
                     analysis_needed = True
-                setattr(contract, key, value or None)
+                else:
+                    setattr(contract, key, value or None)
         _flush_contract(db, contract)
         if any(key != "stage" for key in fields) or not stage_changed:
             _audit(db, user, "contract", contract.id, "contrato_editado",
                    {"before": before, "after": _metadata(db, contract)})
-        if analysis_needed:
-            db.flush()
-            _analyze_contract(db, contract)
-        else:
-            db.commit()
+        finish_contract_edit(db, contract, recalculate=analysis_needed)
         return contract_detail(contract.id, db=db, user=user)
 
     @router.delete("/contracts/{contract_id}", status_code=204)
