@@ -72,6 +72,7 @@ def test_date_override_visibility_replacement_revocation_and_agent(seeded_api):
             user = db.query(User).filter_by(email="compras@aurora.demo").one()
             result = execute_tool(db, user, "consultar_regra", {"contrato": "CT-AUR-001", "categoria": "aviso_nao_renovacao"})
             assert result["ajuste_manual"] == {key: second.json()[key] for key in ("campo", "valor", "justificativa", "autor", "data")}
+            assert result["calculation"] is None
         assert lawyer.delete(f"/api/datas-manuais/{second.json()['id']}").status_code == 204
         assert _deadline(aurora, contract_id) == original
         assert f"DTSTART;VALUE=DATE:{original['data_limite'].replace('-', '')}" in aurora.get(ics_path).text

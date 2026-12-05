@@ -283,6 +283,7 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
         if selected is None:
             selected = next((pair for pair in overrides if pair[0].campo in preferred_fields),
                             overrides[0] if overrides else None)
+        manual_notice = category == "aviso_nao_renovacao" and selected and selected[0].campo == "data_limite_aviso"
         adjustment = {"ajuste_manual": date_override_metadata(*selected)} if selected else {}
         publication = db.query(Publication).filter_by(
             contract_id=contract.id, category=category, status="publicado"
@@ -320,7 +321,7 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
             "gap_reason": getattr(current, "gap_reason", None),
             "evidence": evidence,
             "ignored": exclude_archived_sources(getattr(current, "ignored_json", []), archived),
-            "calculation": _agent_calculation(db, current.calculation_json, evidence),
+            "calculation": None if manual_notice else _agent_calculation(db, current.calculation_json, evidence),
             "atualizacao_em_revisao": bool(pending),
             **adjustment,
         }
