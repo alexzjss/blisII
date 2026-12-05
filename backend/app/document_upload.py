@@ -10,7 +10,7 @@ from .storage import storage_backend
 
 
 async def enqueue_upload(db, user, contract, file, kind, formal_status, effective_date, visibility,
-                         *, populate_contract=False):
+                         *, populate_contract=False, storage_factory=storage_backend):
     filename = Path(file.filename or "documento.pdf").name
     content = await file.read()
     if not filename.lower().endswith(".pdf") or file.content_type not in (
@@ -19,7 +19,7 @@ async def enqueue_upload(db, user, contract, file, kind, formal_status, effectiv
         raise HTTPException(status_code=400, detail="Envie um arquivo PDF.")
     sha = hashlib.sha256(content).hexdigest()
     key = f"companies/{contract.company_id}/contracts/{contract.id}/{sha}.pdf"
-    storage_backend().put(key, content)
+    storage_factory().put(key, content)
     try:
         reader = PdfReader(io.BytesIO(content))
         pages = len(reader.pages)

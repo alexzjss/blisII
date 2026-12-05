@@ -134,7 +134,7 @@ def test_pdf_autofills_metadata_and_removal_reanalyzes(demo):
         assert db.query(AuditEvent).filter_by(entity="document", entity_id=doc["id"], action="documento_removido").count() == 1
 
 
-def test_date_edit_recomputes_seed_deadlines_and_reset_restores_archived_rows(demo):
+def test_date_edit_recomputes_seed_deadlines_and_reset_restores_archived_rows(demo, monkeypatch):
     api, factory, _, _, _, admin, _ = demo
     reset = api.post("/api/admin/reset-demo", headers=auth(admin))
     assert reset.status_code == 200, reset.text
@@ -143,6 +143,9 @@ def test_date_edit_recomputes_seed_deadlines_and_reset_restores_archived_rows(de
         aurora = db.query(Company).filter(Company.name.like("Aurora%")).one()
         original = db.query(Contract).filter_by(company_id=aurora.id, code="CT-AUR-001").one()
     path = f"/api/contracts/{original.id}"
+    monkeypatch.setenv("KLAUZ_HOJE", "2027-01-01")
+    prazo = "/api/prazos?horizonte=365"
+    assert original.id in {item["contract_id"] for item in api.get(prazo, headers=auth(lawyer)).json()["itens"]}
     before = api.get(path, headers=auth(lawyer)).json()
     edited = api.patch(path, headers=auth(lawyer),
                        json={"code": "ALFA-RENOMEADO", "end_date": "2028-04-01"})
@@ -152,7 +155,10 @@ def test_date_edit_recomputes_seed_deadlines_and_reset_restores_archived_rows(de
     assert edited.json()["deadline"] != before["deadline"]
     original_document = before["documents"][0]["id"]
     assert api.delete(f"/api/documents/{original_document}", headers=auth(lawyer)).status_code == 204
+    comparison = api.get(f"{path}/comparacao", headers=auth(lawyer)).json()
+    assert original_document not in {item["document_id"] for item in comparison["documentos"]}
     assert api.delete(path, headers=auth(lawyer)).status_code == 204
+    assert original.id not in {item["contract_id"] for item in api.get(prazo, headers=auth(lawyer)).json()["itens"]}
     replacement = api.post("/api/contracts", headers=auth(lawyer),
                            data={"company_id": aurora.id, "code": original.code})
     assert replacement.status_code == 201

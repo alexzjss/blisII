@@ -1,6 +1,6 @@
 import io
 import os
-from datetime import date, datetime, timezone
+from datetime import date
 from pathlib import Path
 from urllib.parse import quote
 
@@ -21,7 +21,6 @@ from .models import (
     Finding,
     LawyerAssignment,
     Publication,
-    Question,
     Review,
     Supplier,
     User,
@@ -270,7 +269,8 @@ def create_app(start_worker=True, initialize_db=True):
             parsed_effective_date = date.fromisoformat(effective_date) if effective_date else None
         except ValueError:
             raise HTTPException(status_code=400, detail="Data de vigência inválida.")
-        doc = await enqueue_upload(db, user, contract, file, kind, formal_status, parsed_effective_date, visibility)
+        doc = await enqueue_upload(db, user, contract, file, kind, formal_status, parsed_effective_date,
+                                   visibility, storage_factory=storage_backend)
         db.commit()
         db.refresh(doc)
         return {"id": doc.id, "processing_status": doc.processing_status,
