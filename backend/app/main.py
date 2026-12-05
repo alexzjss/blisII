@@ -40,6 +40,24 @@ from .routes_contratos import contratos_router, get_contract
 from .storage import storage_backend
 
 
+def _notice_calculation_inputs(value):
+    if not isinstance(value, dict):
+        return None, None, None
+    days = value.get("dias", value.get("notice_days"))
+    if isinstance(days, str):
+        try:
+            days = int(days)
+        except ValueError:
+            days = None
+    if isinstance(days, float) and days.is_integer():
+        days = int(days)
+    if type(days) is not int:
+        days = None
+    unit = value.get("unidade", value.get("unit"))
+    marker = value.get("marco", value.get("reference"))
+    return days, (str(unit or "").strip() or None), (str(marker or "").strip() or None)
+
+
 def create_app(start_worker=True, initialize_db=True):
     api = FastAPI(title="Klauz", version="0.1.0")
 
@@ -365,9 +383,16 @@ def create_app(start_worker=True, initialize_db=True):
         if decision == "manter_pendente":
             finding.status = "revisao_necessaria" if requires_correction else "aguardando_revisao"
         else:
-            if decision == "corrigir" and new_value != finding.value_json:
-                finding.calculation_json = None
-                finding.linked_publication_id = None
+            if decision == "corrigir":
+                value_changed = new_value != finding.value_json
+                inputs_changed = (
+                    _notice_calculation_inputs(new_value) != _notice_calculation_inputs(finding.value_json)
+                    if finding.category == "aviso_nao_renovacao" else value_changed
+                )
+                if inputs_changed:
+                    finding.calculation_json = None
+                if value_changed or inputs_changed:
+                    finding.linked_publication_id = None
             finding.value_json = new_value
             finding.status = "revisado"
             if decision == "corrigir":
