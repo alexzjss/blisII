@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
-from backend.app import seed, worker
+from backend.app import routes_avaliacao, seed, worker
 from backend.app.db import create_tables, get_db
 from backend.app.main import create_app
 from backend.app.models import AuditEvent, Company, Contract, User
@@ -176,3 +176,20 @@ def test_active_migration_marks_existing_records_active():
             assert connection.exec_driver_sql("SELECT token_version FROM users").scalar_one() == 0
     finally:
         engine.dispose()
+
+
+def test_evaluation_scope_does_not_change_when_seed_cnpj_changes(seeded_api, monkeypatch):
+    app, _ = seeded_api
+    monkeypatch.setattr(routes_avaliacao.evaluation, "latest", lambda: {"status": "concluida"})
+    with TestClient(app) as admin, TestClient(app) as lawyer:
+        assert login(admin, "admin@klauz.demo").status_code == 200
+        lawyer_id = login(lawyer, "helena@klauz.demo").json()["id"]
+        companies = admin.get("/api/admin/empresas").json()
+        aurora = next(row["id"] for row in companies if "Aurora" in row["nome"])
+        horizonte = next(row["id"] for row in companies if "Horizonte" in row["nome"])
+        assert lawyer.get("/api/avaliacao/ultima").status_code == 200
+        assert admin.patch(f"/api/admin/empresas/{aurora}", json={"cnpj": "44"}).status_code == 200
+        assert lawyer.get("/api/avaliacao/ultima").status_code == 200
+        assert admin.put(f"/api/admin/atribuicoes/{lawyer_id}", json={"empresa_ids": [horizonte]}).status_code == 200
+        assert lawyer.get("/api/avaliacao/ultima").status_code == 403
+        assert lawyer.post("/api/avaliacao/executar").status_code == 403

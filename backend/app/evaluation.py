@@ -13,7 +13,7 @@ from pypdf import PdfReader
 from . import agent
 from .db import SessionLocal
 from .extraction import normalize_text
-from .models import AnalysisRun, AuditEvent, Company, Contract, Document, Finding, Publication, User
+from .models import AnalysisRun, AuditEvent, Contract, Document, Finding, Publication, User
 from .seed import DATASET_PATH
 from .storage import storage_backend
 
@@ -40,9 +40,25 @@ def load_dataset():
     return json.loads(DATASET_PATH.read_text(encoding="utf-8"))
 
 
+def _seed_contracts(db, dataset):
+    codes = {doc["key"]: row["code"] for row in dataset["contracts"]
+             for doc in row["documents"] if doc["seed_phase"] == "inicial"}
+    contracts = {}
+    for seed_key, contract in db.query(Document.seed_key, Contract).join(
+        Contract, Contract.id == Document.contract_id
+    ).filter(Document.seed_key.in_(codes)):
+        code = codes[seed_key]
+        if code in contracts and contracts[code].id != contract.id:
+            return {}
+        contracts[code] = contract
+    return contracts
+
+
 def seeded_company_ids(db, dataset):
-    cnpjs = [company["cnpj"] for company in dataset["companies"]]
-    return {row.id for row in db.query(Company.id).filter(Company.cnpj.in_(cnpjs))}
+    contracts = _seed_contracts(db, dataset)
+    if contracts.keys() != {row["code"] for row in dataset["contracts"]}:
+        return None
+    return {row.company_id for row in contracts.values()}
 
 
 def _require_initial_seed(db, contracts, dataset):
@@ -269,12 +285,9 @@ def _ask(db, user, question, **kwargs):
 
 def evaluate(db, dataset):
     gold = dataset["expected"]
-    company_by_key = {company["key"]: company["cnpj"] for company in dataset["companies"]}
-    company_by_code = {entry["code"]: company_by_key[entry["company_key"]] for entry in dataset["contracts"]}
     contracts = {
-        contract.code: contract for contract, cnpj in db.query(Contract, Company.cnpj).join(Company).filter(
-            Contract.code.in_(gold), Contract.archived_at.is_(None)
-        ) if company_by_code[contract.code] == cnpj
+        code: contract for code, contract in _seed_contracts(db, dataset).items()
+        if code in gold and contract.code == code and contract.archived_at is None
     }
     if contracts.keys() != gold.keys():
         raise InitialSeedRequired("Restaure a carteira inicial antes de executar a avaliação.")
