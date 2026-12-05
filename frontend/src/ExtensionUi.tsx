@@ -53,7 +53,7 @@ export function annotateAnswer(answer: string, verification?: Verification | nul
 }
 
 export const localTime = (value?: string | null) => value
-  ? new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—";
+  ? new Date(value).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
 export const seconds = (value?: number | null) => value == null ? "—" : `${value.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s`;
 export const readable = (value: unknown): string => value == null ? "—"
   : typeof value === "string" ? value : typeof value === "boolean" ? (value ? "Sim" : "Não") : JSON.stringify(value, null, 2);
