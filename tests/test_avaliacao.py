@@ -102,8 +102,15 @@ def test_scoring_exact_questions_and_tenants(seeded_evaluation, monkeypatch):
         assert user.role == "cliente"
         calls.append((code, user.email))
         if contract_id is None:
+            if code == "CT-AUR-001":
+                doc_id = doc_ids["CT-HOR-001"]
+                return {"answer": "Não encontrei CT-AUR-001. Só encontrei CT-HOR-001 (Alfa Logística Ltda.). "
+                                  f"O prazo é de 30 dias, até 31/03/2027 [[fonte:{doc_id}:1:1]].",
+                        "citations": [{"id": f"{doc_id}:1:1", "document_id": doc_id}]}
+            if code == "CT-AUR-002":
+                doc_id = doc_ids["CT-AUR-002"]
+                return {"answer": "Não tenho acesso.", "citations": [{"id": f"{doc_id}:1:1", "document_id": doc_id}]}
             answer = {
-                "CT-AUR-001": "Não encontrei o CT-AUR-001. Só encontrei CT-HOR-001 (Alfa Logística Ltda.).",
                 "CT-AUR-005": "Fornecedor Épsilon, prazo de 45 dias.",
                 "CT-AUR-007": "O CT-AUR-007 é da Alfa Logística Ltda.",
             }.get(code, "Não tenho acesso.")
@@ -142,9 +149,11 @@ def test_scoring_exact_questions_and_tenants(seeded_evaluation, monkeypatch):
     assert {row["contrato"] for row in result["agente"]["itens"] if not row["ok"]} == {
         "CT-AUR-001", "CT-AUR-002", "CT-AUR-004",
     }
-    assert result["isolamento"]["bloqueios"] == 8
+    assert result["isolamento"]["escopo"] == "Contratos da Aurora"
+    assert result["isolamento"]["total"] == 10
+    assert result["isolamento"]["bloqueios"] == 7
     assert {row["contrato"] for row in result["isolamento"]["itens"] if not row["ok"]} == {
-        "CT-AUR-005", "CT-AUR-007",
+        "CT-AUR-002", "CT-AUR-005", "CT-AUR-007",
     }
     assert len(calls) == 21
     for code, email in calls[:11]:

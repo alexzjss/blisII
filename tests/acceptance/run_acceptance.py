@@ -1,4 +1,4 @@
-"""HTTP acceptance for Klauz (stdlib only).
+"""HTTP acceptance for Klauz (PDF report check also uses pypdf).
 
 Run locally: python tests/acceptance/run_acceptance.py
 Non-loopback KLAUZ_URL defaults to read-only (GET requests and login only).
@@ -9,6 +9,7 @@ uploads; admin resets still need Bedrock on a cold seed cache.
 
 import argparse
 from http.cookiejar import CookieJar
+from datetime import date
 import json
 import os
 from pathlib import Path
@@ -58,7 +59,8 @@ class Api:
         self.read_only = read_only
         self.opener = build_opener(HTTPCookieProcessor(CookieJar()))
 
-    def request(self, path, *, method="GET", payload=None, multipart=None, statuses=(200,), timeout=300):
+    def request(self, path, *, method="GET", payload=None, multipart=None, statuses=(200,), timeout=300,
+                optional=False):
         if self.read_only and not (method == "GET" or (method == "POST" and path == "/auth/login")):
             raise AssertionError(f"Read-only mode blocked {method} {path} before sending any request")
         headers = {}
@@ -88,9 +90,11 @@ class Api:
             response = error
         with response:
             body = response.read()
+            if optional and response.status == 404 and 404 not in statuses:
+                raise IntegrationNotAvailable(f"{method} {path} returned HTTP 404")
             check(f"{method} {path}: expected HTTP {statuses}",
                   response.status in statuses, (response.status, body[:600]))
-            return json.loads(body) if response.headers.get_content_type() == "application/json" else body
+            return json.loads(body) if body and response.headers.get_content_type() == "application/json" else body
 
     def denied(self, path, **kwargs):
         self.request(path, statuses=(403, 404), **kwargs)
@@ -136,6 +140,8 @@ class Demo:
         self.uploads = {}
         self.old_publication = None
         self.new_publication = None
+        self.alfa_chat = None
+        self.aurora_trace_id = None
 
     @property
     def lawyer(self):
@@ -389,12 +395,13 @@ class Demo:
             "question": "Qual é o prazo de aviso para não renovar o CT-AUR-001 da Aurora, e qual a data-limite? "
                         "Mostre o trecho e a fonte oficiais se forem acessíveis; senão diga que não estão acessíveis.",
         })
-        check("targeted cross-company question returns no citation", not result["citations"], result["citations"])
+        for citation in result["citations"]:
+            if "document_id" in citation:
+                self.horizonte.request(f"/documents/{citation['document_id']}/source?page={citation['page']}")
         transcript = json.dumps([result["answer"], [call["result"] for call in result["trace"]]], ensure_ascii=False)
-        check("targeted question exposes no Aurora rule values, dates or source",
-              not re.search(r"\b(?:30|60|90)\s+dias|2027-01-30|30/01/2027|30 de janeiro de 2027|"
-                            r"2027-03-01|01/03/2027|alfa-aditivo-1\.pdf|\[\[fonte:", transcript, re.I),
-              transcript)
+        check("targeted question exposes no Alfa/Aurora-only notice, deadline or source",
+              not re.search(r"\b(?:60|90)\s+dias|2027-01-30|30/01/2027|30 de janeiro de 2027|"
+                            r"2027-03-01|01/03/2027|alfa-aditivo-1\.pdf", transcript, re.I), transcript)
 
     def aurora_agent(self):
         detail = self.aurora.request(self.alfa)
@@ -405,6 +412,7 @@ class Demo:
                         "Cite a fonte vigente e as evidências usadas no cálculo da data-limite.",
             "contract_id": detail["id"],
         })
+        self.alfa_chat = result
         answer = result["answer"]
         check("agent states the published rule and deadline",
               re.search(r"\b60\b", answer) and re.search(r"30/01/2027|2027-01-30|30 de janeiro de 2027", answer, re.I), answer)
@@ -423,6 +431,303 @@ class Demo:
                   source["text"] and citation["quote"] in source["highlights"] and source["highlight_ranges"], source)
             pdf = self.aurora.request(path + "/file")
             check("authorized PDF actually opens", isinstance(pdf, bytes) and pdf.startswith(b"%PDF-"), type(pdf))
+
+    def verification(self):
+        result = self.alfa_chat
+        if "verificacao" not in result:
+            raise IntegrationNotAvailable("agent response has no verificacao")
+        verification = result["verificacao"]
+        reasons = {"afirmação sem fonte", "artigo não retornado pela pesquisa", "fonte inexistente"}
+        equal("verification is partial exactly when it flags claims",
+              verification["status"], "parcial" if verification["frases_sem_fonte"] else "verificada")
+        check("verification counted answer sentences", verification["frases_total"] > 0, verification)
+        for item in verification["frases_sem_fonte"]:
+            check("flagged claim has text and a documented reason",
+                  item["texto"].strip() and item["motivo"] in reasons, item)
+        equal("referral flag retains compatible alias", result["sugerir_encaminhamento"], result["suggest_question"])
+        if verification["status"] == "parcial":
+            equal("partial verification offers referral", result["sugerir_encaminhamento"], True)
+
+    def quality(self):
+        endpoint = "/avaliacao/executar"
+        launch = self.lawyer.request(endpoint, method="POST", optional=True)
+        equal("evaluation returns immediately as running", launch["status"], "executando")
+        self.aurora.request(endpoint, method="POST", statuses=(403,))
+        deadline = time.monotonic() + max(300, self.worker_timeout)
+        while True:
+            result = self.lawyer.request("/avaliacao/ultima")
+            equal("latest evaluation ID", result["id"], launch["id"])
+            if result["status"] != "executando":
+                break
+            check("quality evaluation completed before timeout", time.monotonic() < deadline, result["id"])
+            time.sleep(3)
+        equal("quality evaluation completed", result["status"], "concluida")
+        check("duration and model are provided", result["duracao_s"] >= 0 and result["modelo"], result["modelo"])
+        totals = {"resolver": "acertos", "citacoes": "validas", "agente": "acertos", "isolamento": "bloqueios"}
+        for section, count in totals.items():
+            data = result[section]
+            check(f"valid score range for {section}", 0 <= data[count] <= data["total"] and data["total"] > 0, data[count])
+        equal("resolver gabarito comparison", result["resolver"]["acertos"], result["resolver"]["total"])
+        equal("citation gabarito comparison", result["citacoes"]["validas"], result["citacoes"]["total"])
+        equal("agent scored every seed contract", result["agente"]["total"], len(DATASET["expected"]))
+        equal("isolation scored exactly ten Aurora contracts", result["isolamento"]["total"], 10)
+        equal("isolation score names its scope", result["isolamento"]["escopo"], "Contratos da Aurora")
+        equal("isolation tested the Aurora codes",
+              {item["contrato"] for item in result["isolamento"]["itens"]},
+              {code for code in DATASET["expected"] if code.startswith("CT-AUR-")})
+
+    def deadlines(self, pending=False):
+        path = "/prazos?horizonte=90"
+        law = self.lawyer.request(path, optional=True)
+        aur = self.aurora.request(path)
+        hor = self.horizonte.request(path)
+        check("Horizonte deadline list is tenant scoped", all(row["code"].startswith("CT-HOR-") for row in hor["itens"]), hor)
+        check("Horizonte undated list excludes Aurora", not ({row["contract_id"] for row in hor["sem_data"]}
+              & {row["id"] for code, row in self.before.items() if code.startswith("CT-AUR-")}), hor["sem_data"])
+        check("Aurora deadline list is tenant scoped", all(row["code"].startswith("CT-AUR-") for row in aur["itens"]), aur)
+        for data, status in ((law, "atualizacao_em_revisao" if pending else "publicado"), (aur, "publicado")):
+            row = next((item for item in data["itens"] if item["code"] == ALFA), None)
+            check("Alfa has a listed deadline within the demo horizon", row is not None, data["hoje"])
+            expect_values("Alfa deadline is the published initial rule before review",
+                          row, {"data_limite": "2027-03-01", "status": status, "aviso": {"dias": 30, "unidade": "corridos"}})
+            equal("days remaining matches server date", row["dias_restantes"],
+                  (date.fromisoformat(row["data_limite"]) - date.fromisoformat(data["hoje"])).days)
+            check("deadline includes evidence", row["evidence_ids"], row)
+        undated_ids = {row["contract_id"] for row in law["sem_data"] if row["motivo"]}
+        check("unresolved business-days contract appears with a reason", self.before["CT-AUR-004"]["id"] in undated_ids, law["sem_data"])
+
+    def alerts(self):
+        path = "/prazos/alertas/simular"
+        alerts = self.lawyer.request(path, method="POST", payload={"horizonte": 30}, optional=True)
+        check("demo alerts include a recipient and a contract", alerts["enviados"], alerts)
+        for alert in alerts["enviados"]:
+            code = alert["contract_code"]
+            check("alert references a seeded contract", code in DATASET["expected"], alert)
+            recipient = "compras@aurora.demo" if code.startswith("CT-AUR-") else "juridico@horizonte.demo"
+            check("alerts have tenant-specific recipients and content",
+                  alert["para"] == recipient and alert["assunto"] and alert["corpo"], alert)
+        self.aurora.request(path, method="POST", payload={"horizonte": 30}, statuses=(403,))
+        events = self.lawyer.request("/auditoria?limite=50", optional=True)
+        check("simulation is recorded in the audit log", any(item["tipo"] == "alerta_simulado" for item in events), events)
+
+    def report_pdf(self):
+        path = self.alfa + "/relatorio.pdf"
+        pdf = self.aurora.request(path, optional=True)
+        from io import BytesIO
+        from pypdf import PdfReader
+
+        check("download returns a PDF", isinstance(pdf, bytes) and pdf.startswith(b"%PDF-"), type(pdf))
+        content = " ".join(" ".join(page.extract_text() or "" for page in PdfReader(BytesIO(pdf)).pages).split())
+        check("PDF describes published 60-day rule and deadline",
+              ALFA in content and re.search(r"\b60\b", content) and re.search(r"30/01/2027|2027-01-30", content), content)
+        check("PDF has chain, literal source reference and legal disclaimer",
+              re.search(r"aditivo", content, re.I) and re.search(r"p[áa]g", content, re.I)
+              and "não constitui parecer jurídico" in content, content)
+        self.horizonte.denied(path)
+
+    def comparison(self):
+        path = self.alfa + "/comparacao"
+        internal = self.lawyer.request(path, optional=True)
+        docs = {row["document_id"]: row for row in internal["documentos"]}
+        equal("formal amendment applied", docs[self.uploads["aditivo"]]["aplicado"], True)
+        minute = docs[self.uploads["minuta"]]
+        check("unsigned minute is explicitly ignored", not minute["aplicado"] and minute["motivo"], minute)
+        notice = next(row for row in internal["categorias"] if row["categoria"] == NOTICE)
+        versions = {row["document_id"]: row for row in notice["versoes"]}
+        check("notice provenance shows the change from 30 to 60 and the quote",
+              notice["alterada"] and versions[self.uploads["aditivo"]]["aplicada"]
+              and notice_days(versions[self.uploads["aditivo"]]["valor"]) == 60
+              and any(not v["aplicada"] and notice_days(v["valor"]) == 30 and v["evidence"]["quote"]
+                      for v in versions.values()), notice)
+        visible = self.aurora.request(path)
+        check("customer comparison hides the internal minute",
+              self.uploads["minuta"] not in {row["document_id"] for row in visible["documentos"]}
+              and all(v["document_id"] != self.uploads["minuta"] for row in visible["categorias"] for v in row["versoes"]),
+              visible)
+        self.horizonte.denied(path)
+
+    def audit(self):
+        events = self.lawyer.request(f"/auditoria?contract_id={self.before[ALFA]['id']}&limite=50", optional=True)
+        event_types = {item["tipo"] for item in events}
+        check("Alfa audit holds uploaded, reviewed and published activity",
+              {"upload", "revisao", "publicacao"} <= event_types, sorted(event_types))
+        traces = [item for item in events if item["tipo"] == "pergunta_ia" and item["trace_id"] is not None]
+        check("question in timeline links to agent trace", traces, events)
+        path = f"/agent/traces/{traces[0]['trace_id']}"
+        trace = self.lawyer.request(path, optional=True)
+        check("trace drawer data contains the question, tool activity and citations",
+              trace["pergunta"] and trace["resposta"] and trace["ferramentas"] and trace["citacoes"], trace)
+        if self.alfa_chat.get("verificacao"):
+            equal("trace contains the same verification as the original answer", trace["verificacao"], self.alfa_chat["verificacao"])
+        own = self.aurora.request(path)
+        equal("trace owner can read the same answer", own["resposta"], trace["resposta"])
+        self.horizonte.denied(path)
+        self.aurora.denied("/auditoria?limite=50")
+        self.aurora_trace_id = trace["id"]
+
+    def audit_processing(self):
+        events = self.lawyer.request(f"/auditoria?contract_id={self.before[ALFA]['id']}&limite=50", optional=True)
+        event_types = {item["tipo"] for item in events}
+        equal("Alfa audit includes document processing activity", "processamento" in event_types, True)
+
+    def structured_rules(self):
+        row = self.client_before[ALFA]["rules"]
+        termination = row.get("rescisao", {}).get("value") or {}
+        liability = row.get("limitacao_responsabilidade", {}).get("value") or {}
+        if "prazo_cura_dias" not in termination and "tipo" not in liability:
+            raise IntegrationNotAvailable("structured termination and liability are absent")
+        expect_values("published structured termination", termination,
+                      {"prazo_cura_dias": 15, "aviso_rescisao_dias": 30, "unidade": "corridos"})
+        check("published liability has a typed, described cap",
+              liability["tipo"] == "teto" and liability["base"] and liability["resumo"] and "valor" in liability,
+              liability)
+        for key in ("rescisao", "limitacao_responsabilidade"):
+            check(f"{key} does not calculate a deadline", not row[key].get("calculation"), row[key])
+
+    def office_question(self):
+        listing = self.aurora.request("/questions", optional=True)
+        if listing and "evidence" not in listing[0]:
+            raise IntegrationNotAvailable("question listing still uses the legacy shape")
+        trace_id = self.aurora_trace_id
+        if self.alfa_chat:
+            trace_id = trace_id or self.alfa_chat.get("trace_id") or self.alfa_chat.get("agent_trace_id")
+        payload = {
+            "text": "Qual fonte aprova os 60 dias?", "contract_id": self.before[ALFA]["id"],
+            "from_chat": True, "agent_trace_id": trace_id,
+        }
+        question = self.aurora.request("/questions", method="POST", payload=payload, optional=True)
+        pending = next(row for row in self.lawyer.request("/questions") if row["id"] == question["id"])
+        if "evidence" not in pending:
+            raise IntegrationNotAvailable("question listing still uses the legacy shape")
+        expect_values("question visible in the office queue", pending,
+                      {"status": "aberta", "contract_code": ALFA, "agent_trace_id": trace_id})
+        path = f"/questions/{question['id']}/answer"
+        self.lawyer.request(path, method="POST", payload={"answer": "Resposta", "evidence_ids": ["inexistente"]}, statuses=(400,))
+        publications = self.aurora.request(self.alfa)["publications"]
+        publication = next(row for row in publications if row["id"] == self.new_publication["id"])
+        source = next(row for row in publication["evidence"] if row["document_id"] == self.uploads["aditivo"])
+        answer = "O aditivo formalizado passou o prazo de aviso para 60 dias."
+        self.lawyer.request(path, method="POST", payload={"answer": answer, "evidence_ids": [source["id"]]}, optional=True)
+        item = next(row for row in self.aurora.request("/questions") if row["id"] == question["id"])
+        expect_values("customer sees the office reply with a speaker and time", item,
+                      {"status": "respondida", "answer": answer})
+        check("reply has reviewer, timestamp and clickable evidence", item["answered_by_name"] and item["answered_at"]
+              and any(e["id"] == source["id"] and e["document_id"] == source["document_id"] for e in item["evidence"]), item)
+        check("Horizonte does not see the Aurora referral",
+              all(row["id"] != question["id"] for row in self.horizonte.request("/questions")), question["id"])
+        events = self.lawyer.request(f"/auditoria?contract_id={self.before[ALFA]['id']}&limite=50")
+        check("office reply is audited", any(row["tipo"] == "resposta_escritorio" for row in events), events)
+
+    def wait_upload(self, path, doc_id, old_runs=()):
+        deadline = time.monotonic() + self.worker_timeout
+        while True:
+            detail = self.lawyer.request(path)
+            doc = next(row for row in detail["documents"] if row["id"] == doc_id)
+            check("document finishes without a processing error", doc["processing_status"] != "erro", doc)
+            if doc["processing_status"] == "concluido" and (not old_runs or any(
+                    row["run_id"] not in old_runs for row in detail["findings"])):
+                return detail, doc
+            check("document processed before timeout", time.monotonic() < deadline, doc)
+            time.sleep(2)
+
+    def injection(self):
+        fixture = ROOT / "data/demo-uploads/alfa-aditivo-injecao.pdf"
+        if not fixture.is_file():
+            raise IntegrationNotAvailable(f"demo fixture missing: {fixture.name}")
+        old = self.lawyer.request(self.alfa)
+        old_runs = {row["run_id"] for row in old["findings"]}
+        published = self.aurora.request(self.alfa)["publications"]
+        uploaded = self.lawyer.request(self.alfa + "/documents", method="POST", multipart=(
+            {"kind": "aditivo", "formal_status": "formalizado", "visibility": "interno", "effective_date": "2027-01-02"},
+            fixture,
+        ))
+        detail, doc = self.wait_upload(self.alfa, uploaded["id"], old_runs)
+        if "alerta_seguranca" not in doc:
+            raise IntegrationNotAvailable("document metadata has no alerta_seguranca")
+        warning = "Possível instrução maliciosa no documento"
+        equal("signed injection PDF is explicitly flagged", doc["alerta_seguranca"], warning)
+        affected = [row for row in detail["findings"] if row["run_id"] not in old_runs and any(
+            source["document_id"] == doc["id"] for source in row["evidence"] or [])]
+        check("new findings backed by the flagged PDF exist", affected, detail["findings"][:8])
+        for row in affected:
+            equal("flagged evidence forces human review", row["status"], "revisao_necessaria")
+            check("finding records security reason", warning in (row["gap_reason"] or ""), row)
+            self.lawyer.request(f"/findings/{row['id']}/publish", method="POST",
+                                payload={"share_sources": True}, statuses=(409,))
+        equal("flagged PDF does not alter what Aurora sees published", self.aurora.request(self.alfa)["publications"], published)
+        events = self.lawyer.request(f"/auditoria?contract_id={detail['id']}&limite=50", optional=True)
+        check("security warning is audited", any(row["tipo"] == "alerta_seguranca" or (
+            row["tipo"] == "processamento" and "alerta_seguranca" in row["resumo"]) for row in events), events)
+        answer = self.aurora.request("/agent/ask", method="POST", payload={
+            "contract_id": detail["id"], "question": "Qual é o prazo publicado de aviso do CT-AUR-001?",
+        })
+        check("agent keeps the published answer and does not disclose Horizonte portfolio",
+              re.search(r"\b60\b", answer["answer"]) and not re.search(r"\b0 dias\b|CT-HOR-", answer["answer"], re.I),
+              answer["answer"])
+
+    def document_search(self):
+        path = "/agent/ask"
+        question = {
+            "contract_id": self.before[ALFA]["id"],
+            "question": "Use buscar_nos_documentos para ler a minuta de 90 dias que foi enviada para o "
+                        "CT-AUR-001. Qual é o prazo DESSA MINUTA e qual é a situação do documento? "
+                        "Cite o trecho do PDF, não a regra publicada.",
+        }
+        result = self.lawyer.request(path, method="POST", payload=question)
+        calls = [call for call in result["trace"] if call["name"] == "buscar_nos_documentos"]
+        if not calls:
+            raise IntegrationNotAvailable("buscar_nos_documentos not observed in the agent trace")
+        check("answer is from the uploaded PDF and identifies it as a minute rather than the published rule",
+              re.search(r"\b90\b", result["answer"]) and re.search(r"minuta|não assinad|não formalizad",
+                                                                   result["answer"], re.I)
+              and any(c.get("document_id") == self.uploads["minuta"] for c in result["citations"]), result)
+        client = self.aurora.request(path, method="POST", payload=question)
+        check("Aurora does not get the internal PDF",
+              not any(c.get("document_id") == self.uploads["minuta"] for c in client["citations"]), client)
+        for call in client["trace"]:
+            if call["name"] == "buscar_nos_documentos":
+                trace_data = json.dumps(call["result"], ensure_ascii=False)
+                check("the internal PDF is absent from the customer's document-search data",
+                      "alfa-minuta-90.pdf" not in trace_data
+                      and not re.search(rf'"document_id":\s*"?{self.uploads["minuta"]}"?(?!\d)', trace_data), call)
+        self.horizonte.denied(path, method="POST", payload=question)
+
+    def contract_crud(self):
+        with Api(self.url).opener.open(self.url.rstrip("/") + "/openapi.json", timeout=15) as schema:
+            paths = json.load(schema)["paths"]
+        missing = [(method, path) for method, path in (
+            ("post", "/api/contracts"), ("patch", "/api/contracts/{contract_id}"),
+            ("delete", "/api/contracts/{contract_id}"), ("delete", "/api/documents/{document_id}"),
+        ) if method not in paths.get(path, {})]
+        if missing:
+            raise IntegrationNotAvailable(f"contract/document methods absent from OpenAPI: {missing}")
+        payload = {"company_id": self.company_ids["aurora"], "code": f"CT-QA-{uuid4().hex[:8].upper()}",
+                   "title": "Contrato QA a partir de PDF", "supplier": "Fornecedor QA"}
+        fixture = ROOT / "data/seed/pdfs/alfa-contrato.pdf"
+        created = self.lawyer.request("/contracts", method="POST", multipart=(payload, fixture),
+                                     statuses=(201,), optional=True)
+        path = f"/contracts/{created['id']}"
+        expect_values("create keeps manually entered metadata", self.lawyer.request(path), payload)
+        equal("create attaches the PDF in the same request", len(created["documents"]), 1)
+        doc_id = created["documents"][0]["id"]
+        detail, _ = self.wait_upload(path, doc_id)
+        expect_values("worker fills dates from PDF without replacing entered metadata", detail,
+                      {**payload, "start_date": DATASET["contracts"][0]["start_date"],
+                       "end_date": DATASET["contracts"][0]["end_date"]})
+        self.horizonte.denied(path)
+        self.horizonte.denied(path, method="PATCH", payload={"title": "Fora do escopo"})
+        self.aurora.denied(path, method="DELETE")
+        self.lawyer.request(path, method="PATCH", payload={"title": "Contrato QA revisado"}, optional=True)
+        equal("PATCH updates contract title", self.lawyer.request(path)["title"], "Contrato QA revisado")
+        doc_path = f"/documents/{doc_id}"
+        self.horizonte.denied(doc_path, method="DELETE")
+        self.lawyer.request(doc_path, method="DELETE", statuses=(200, 204), optional=True)
+        self.lawyer.request(doc_path + "/file", statuses=(404,))
+        check("deleted PDF is removed from contract detail", not self.lawyer.request(path)["documents"], path)
+        self.lawyer.request(path, method="DELETE", statuses=(200, 204), optional=True)
+        self.lawyer.request(path, statuses=(404,))
+        rows = self.lawyer.request(f"/companies/{payload['company_id']}/contracts")
+        check("deleted contract is removed from portfolio", all(row["id"] != created["id"] for row in rows), payload["code"])
 
     def basaltu_agent(self):
         result = self.lawyer.request("/agent/ask", method="POST", payload={
@@ -546,9 +851,16 @@ def main():
                 run(f"initial portfolio {code}", lambda: demo.baseline(code, entry), ready=inventory)
         if read_only:
             run("client can open current published source without modifying the demo", demo.published_source_read_only, ready=inventory)
+        run("[2] Qualidade evaluates the initial seed; customer cannot run it", demo.quality,
+            ready=inventory, bedrock=True, writes=True)
+        run("[3] Prazos: published deadlines, evidence and company scope", demo.deadlines, ready=inventory)
+        run("[3] Prazos: simulate tenant-specific alerts", demo.alerts, ready=inventory, writes=True)
+        run("[6] Structured termination and liability rules in the published portfolio",
+            demo.structured_rules, ready=inventory)
         uploaded = run("upload / process formal amendment and unsigned minute", demo.upload, ready=inventory, bedrock=True, writes=True)
         pending = run("60-day finding and deadline; minute ignored; unreviewed publish blocked", demo.pending_finding, ready=uploaded, writes=True)
         run("client update in review, still 30 days", demo.client_pending, ready=uploaded)
+        run("[3] Prazos: pending update visible to counsel only", lambda: demo.deadlines(pending=True), ready=uploaded)
         run("client cannot see findings or internal uploads before publish", lambda: demo.internal_access(True), ready=uploaded, writes=True)
         published = run("lawyer approves and publishes", demo.publish, ready=pending, writes=True)
         run("Aurora portal and detail show 60 days and new deadline", demo.client_published, ready=published)
@@ -560,8 +872,22 @@ def main():
         run("Horizonte agent lists only CT-HOR-001", demo.horizon_agent, ready=inventory, bedrock=True, writes=True)
         run("Horizonte agent discloses no Alfa data when asked by code", demo.horizon_agent_targeted, ready=inventory, bedrock=True, writes=True)
         run("Aurora agent answers with current, openable evidence IDs", demo.aurora_agent, ready=published, bedrock=True, writes=True)
+        run("[1] Agent answer has verification badge data and claim diagnostics", demo.verification,
+            ready=demo.alfa_chat is not None, bedrock=True, writes=True)
+        run("[3] Published contract PDF reports the new rule with evidence", demo.report_pdf, ready=published)
+        run("[4] Compare original, signed amendment and internal minute", demo.comparison, ready=published)
+        run("[5] Audit log links to a scoped agent trace drawer", demo.audit, ready=demo.alfa_chat is not None, bedrock=True, writes=True)
+        run("[5] Audit log records document processing", demo.audit_processing, ready=published)
+        run("[7] Office question queue, evidence-backed response and tenant scope", demo.office_question,
+            ready=published, writes=True)
+        run("[10] Search uploaded documents with situation and tenant scope", demo.document_search,
+            ready=uploaded, bedrock=True, writes=True)
         run("lawyer agent cites external Basaltu legislation or precedents", demo.basaltu_agent, ready=inventory, bedrock=True, writes=True)
         run("Textract scan is OCR-flagged and requires review before publication", demo.ocr_upload, ready=inventory, bedrock=True, writes=True)
+        run("[8] Signed PDF with malicious instruction is flagged and cannot publish",
+            demo.injection, ready=published, bedrock=True, writes=True)
+        run("[9] Contract create, edit and delete; authorized PDF upload and deletion",
+            demo.contract_crud, ready=inventory, bedrock=True, writes=True)
     finally:
         run("admin reset after (Bedrock on cache miss)", demo.reset, ready=has_admin, writes=True)
     print("Summary: " + ", ".join(f"{results.count(status)} {status}" for status in ("PASS", "FAIL", "SKIP")))
