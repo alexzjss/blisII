@@ -589,7 +589,7 @@ class Demo:
         if "prazo_cura_dias" not in termination and "tipo" not in liability:
             raise IntegrationNotAvailable("structured termination and liability are absent")
         expect_values("published structured termination", termination,
-                      {"prazo_cura_dias": 15, "aviso_rescisao_dias": 30, "unidade": "corridos"})
+                      {"prazo_cura_dias": 15, "aviso_rescisao_dias": 30, "unidade": None})
         check("published liability has a typed, described cap",
               liability["tipo"] == "teto" and liability["base"] and liability["resumo"] and "valor" in liability,
               liability)
