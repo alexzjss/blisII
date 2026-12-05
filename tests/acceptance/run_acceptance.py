@@ -398,10 +398,11 @@ class Demo:
 
     def aurora_agent(self):
         detail = self.aurora.request(self.alfa)
-        publication = next(p for p in detail["publications"] if p["category"] == NOTICE and p["status"] == "publicado")
-        evidence = {str(item["id"]): item for item in publication["evidence"]}
+        current = [p for p in detail["publications"] if p["status"] == "publicado"]
+        evidence = {str(item["id"]): item for p in current for item in p["evidence"]}
         result = self.aurora.request("/agent/ask", method="POST", payload={
-            "question": "Qual é o aviso para não renovar o CT-AUR-001 e qual a data-limite? Cite a fonte vigente.",
+            "question": "Qual é o aviso para não renovar o CT-AUR-001 e qual a data-limite? "
+                        "Cite a fonte vigente e as evidências usadas no cálculo da data-limite.",
             "contract_id": detail["id"],
         })
         answer = result["answer"]
@@ -412,7 +413,7 @@ class Demo:
         check("answer supplies citation chips", citations, result)
         equal("all inline evidence IDs are returned as chips", markers, set(citations))
         check("answer cites the formal amendment",
-              any(c["document_id"] == self.uploads["aditivo"] for c in citations.values()), citations)
+              any(c.get("document_id") == self.uploads["aditivo"] for c in citations.values()), citations)
         for key, citation in citations.items():
             equal(f"citation {key} matches published evidence", citation, evidence.get(key))
             path = f"/documents/{citation['document_id']}"
@@ -455,10 +456,8 @@ class Demo:
         before = self.aurora.request(self.alfa)
         initial_runs = {item["run_id"] for item in self.lawyer.request(self.alfa)["findings"]}
         image = ROOT / "data/demo-uploads/pdf-sem-texto.pdf"
-        # Make the scan eligible as a base document instead of being shadowed by
-        # the existing 2026 contract. Perform this only after the core demo checks.
-        fields = {"kind": "contrato", "formal_status": "formalizado",
-                  "visibility": "interno", "effective_date": "2025-01-01"}
+        fields = {"kind": "aditivo", "formal_status": "formalizado",
+                  "visibility": "interno", "effective_date": "2027-01-01"}
         uploaded = self.lawyer.request(self.alfa + "/documents", method="POST", multipart=(fields, image))
         doc_id = uploaded["id"]
         end = time.monotonic() + self.worker_timeout
@@ -478,7 +477,9 @@ class Demo:
         check("OCR document flag is true", doc.get("ocr") is True, doc)
         affected = [item for item in new_findings
                     if any(str(source["document_id"]) == str(doc_id) for source in item["evidence"] or [])]
-        check("at least one finding uses evidence from the scan", affected, new_findings)
+        notice = [item for item in affected if item["category"] == NOTICE]
+        check("the notice finding uses evidence from the signed scan", len(notice) == 1, new_findings)
+        equal("OCR finding notice is 45 days", notice_days(notice[0]["value"]), 45)
         for finding in affected:
             equal(f"OCR finding {finding['category']} status", finding["status"], "revisao_necessaria")
             check("OCR finding explains mandatory human review",
@@ -487,6 +488,8 @@ class Demo:
                                 payload={"share_sources": True}, statuses=(409,))
         after = self.aurora.request(self.alfa)
         equal("OCR does not change what the client sees published", after["publications"], before["publications"])
+        equal("OCR does not replace the client's notice", notice_values(after), notice_values(before))
+        equal("OCR changes are queued for client-visible review", after["rules"]["atualizacao_em_revisao"], True)
         check("OCR upload stays internal", all(item["id"] != doc_id for item in after["documents"]), after["documents"])
 
 
