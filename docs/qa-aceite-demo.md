@@ -44,7 +44,16 @@ O MVP não tem rota de publicação por ID: o aceite confirma os IDs existentes 
 - **Deploy, somente leitura:** `Summary: 8 PASS, 0 FAIL, 17 SKIP`. Saúde, quatro logins, carteira, acesso à fonte publicada e bloqueio do Horizonte passaram; foram verificadas 55 URLs protegidas, 13 documentos e 35 publicações. Nenhum reset, upload, revisão, publicação ou chat foi enviado.
 - **Proteção do executor:** `python -m unittest discover -s tests/acceptance -v` executou 3 testes e retornou `OK`.
 
-## Defeitos e lacuna de apresentação
+## Rodada final — base `3b3c11b`
+
+Imagem local reconstruída com `DOMAIN=localhost docker compose up --build -d`; seed: `{"status": "ok", "contracts": 11, "documents": 14, "publications": 51}`.
+
+- Aceite local com `--require-integrations`: `Summary: 35 PASS, 0 FAIL, 0 SKIP`, incluindo o chat Horizonte, Basaltu e Textract reais. O aditivo escaneado de 45 dias ficou em revisão obrigatória; publicação direta foi bloqueada e a Aurora manteve 60 dias publicados. Isolamento: 59 URLs, 15 documentos e 47 publicações.
+- Suíte Python: `42 passed, 45 warnings in 17.91s`. Sem verificação visual em navegador nesta rodada.
+- **QA-03 ainda pode ocorrer como metadados incompletos.** Com o seed inicial, faça login como Aurora e envie no chat de Alfa: “Qual é o aviso para não renovar o CT-AUR-001 e qual a data-limite? Faça só a consulta aviso_nao_renovacao e cite todas as fontes de calculation.evidence_ids no formato de citações.” Esperado: as fontes de vigência, renovação e aviso abrem a página correspondente. A sonda real chamou somente `consultar_regra`, e `citations` agora incluiu os três IDs, mas `1:1:2.1.` e `1:1:3.1.` vieram apenas como `{"id": "..."}`, sem documento, página ou trecho. O indexador registra IDs do cálculo sem carregar o objeto de evidência; o frontend exige `document_id` para o chip interno. A pergunta de aceite menos restritiva passou; essa reprodução específica continua descobrindo a lacuna.
+- **Nota de demonstração Basaltu:** a pergunta curta sobre prorrogação automática chamou a ferramenta e recebeu resultados, mas naquela sonda o modelo só citou contratos. A versão ensaiada e aprovada no aceite pede explicitamente legislação federal ou precedentes com fontes externas; não trate resultados setoriais como uma regra geral.
+
+## Registro de defeitos das rodadas iniciais
 
 ### QA-01 — Chat retorna “IA indisponível” ao listar carteira autorizada
 
