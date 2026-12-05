@@ -375,7 +375,6 @@ function Portfolio({ companyId, isClient, deadlinesCard, backTo = "/clientes" }:
         <p>{isClient ? "Consulte regras publicadas pelo escritório e confira as fontes de cada conclusão." : "Acompanhe os prazos de aviso, revise os achados e publique regras para a empresa."}</p>
       </div>
       <div className="portfolio-actions">{!isClient && <ContractForm key={companyId} companyId={companyId} />}
-        <CalendarExport />
         <ExportDataLink companyId={Number(companyId)} />
         <Link className={cx("btn", isClient ? "btn-gold" : "btn-outline")} to={isClient ? "/chat" : "/duvidas"}>{isClient ? <Sparkles size={17} /> : <CircleHelp size={17} />}{isClient ? "Perguntar à IA" : "Caixa de dúvidas"}</Link>
       </div>
