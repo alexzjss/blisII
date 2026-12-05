@@ -6,7 +6,7 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.app import worker
 from backend.app.agent import _citation_from_database, execute_tool
-from backend.app.models import AuditEvent, Contract, Document, DocumentFact, Finding, User
+from backend.app.models import AuditEvent, Contract, Document, DocumentFact, Finding, Publication, User
 from test_authorization import scoped_api
 
 
@@ -151,3 +151,25 @@ def test_reanalysis_preserves_only_unchanged_corrected_deadline(flagged_deadline
     assert changed.linked_publication_id is None
     assert changed.status == "revisao_necessaria"
     assert changed.gap_reason == worker.SECURITY_ALERT_REASON
+
+
+def test_agent_uses_only_citable_sources_for_published_flagged_deadline(flagged_deadline):
+    client, db, customer, contract, _, flagged = flagged_deadline
+    _login_lawyer(client, db)
+    publication_id = _correct_and_publish_notice(client, _latest_notice(db, contract))
+    publication = db.get(Publication, publication_id)
+    flagged_source = f"{flagged.id}:1:Cláusula 4"
+    sources = publication.calculation_json["evidence_ids"]
+    assert flagged_source in sources
+    assert _citation_from_database(db, customer, flagged_source) is None
+
+    result = execute_tool(db, customer, "consultar_regra", {
+        "contrato": contract.code, "categoria": publication.category,
+    })
+
+    assert result["status"] == "publicado"
+    assert result["calculation"]["resultado"] == publication.calculation_json["resultado"]
+    assert result["calculation"]["evidence_ids"] == [
+        source for source in sources if source != flagged_source
+    ]
+    assert flagged_source in publication.calculation_json["evidence_ids"]

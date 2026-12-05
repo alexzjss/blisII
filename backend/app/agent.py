@@ -169,6 +169,28 @@ def _search_documents(db, user, company_ids, query, contract_query=None):
     return {"resultados": results}
 
 
+def _agent_calculation(db, calculation, evidence):
+    if not calculation or not calculation.get("evidence_ids"):
+        return calculation
+    sources = {source_id: str(source_id).partition(":")[0] for source_id in calculation["evidence_ids"]}
+    document_ids = {int(document_id) for document_id in sources.values() if document_id.isdecimal()}
+    if not document_ids:
+        return calculation
+    flagged_ids = {str(row.id) for row in db.query(Document.id).filter(
+        Document.id.in_(document_ids), Document.alerta_seguranca.is_not(None),
+    )}
+    if not flagged_ids:
+        return calculation
+    inline_ids = {item["id"] for item in evidence if _complete_citation(item)}
+    return {
+        **calculation,
+        "evidence_ids": [
+            source_id for source_id, document_id in sources.items()
+            if document_id not in flagged_ids or source_id in inline_ids
+        ],
+    }
+
+
 def execute_tool(db: Session, user, name, args, *, company_ids=None):
     if company_ids is None:
         company_ids = assigned_company_ids(db, user)
@@ -264,15 +286,16 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
             return {"contrato": contract.code, "categoria": category, "valor": None,
                     "status": "revisao_necessaria", "gap_reason": "Regra ainda não publicada."}
         archived = archived_document_ids(db, contract.id)
+        evidence = exclude_archived_sources(current.evidence_json, archived)
         result = {
             "contrato": contract.code,
             "categoria": category,
             "valor": current.value_json,
             "status": current.status if not isinstance(current, Publication) else "publicado",
             "gap_reason": getattr(current, "gap_reason", None),
-            "evidence": exclude_archived_sources(current.evidence_json, archived),
+            "evidence": evidence,
             "ignored": exclude_archived_sources(getattr(current, "ignored_json", []), archived),
-            "calculation": getattr(current, "calculation_json", None),
+            "calculation": _agent_calculation(db, current.calculation_json, evidence),
             "atualizacao_em_revisao": bool(pending),
         }
         if client and pending:
