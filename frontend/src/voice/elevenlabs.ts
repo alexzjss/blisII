@@ -102,8 +102,28 @@ export async function startRecording({ signal, onLevel, onFinish, onError }: {
   } catch (error) { abort(); throw error; }
 }
 
+function speakableTables(text: string) {
+  const lines = text.split(/\r?\n/);
+  const separator = /^\s*\|?\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)*\s*\|?\s*$/;
+  const row = (line: string) => line.trim().replace(/^\||\|$/g, "")
+    .split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|")).filter(Boolean).join("; ");
+  const result: string[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    const divider = lines[index + 1];
+    if (!lines[index].includes("|") || !divider?.includes("|") || !separator.test(divider)) {
+      result.push(lines[index]);
+      continue;
+    }
+    const rows = [row(lines[index])];
+    index++;
+    while (lines[index + 1]?.includes("|") && lines[index + 1].trim()) rows.push(row(lines[++index]));
+    result.push(rows.filter(Boolean).join(". ") + ".");
+  }
+  return result.join("\n");
+}
+
 export function spokenText(text: string) {
-  return text.replace(/\[\[(?:fonte|cita[cç][aã]o|extern[ao]):[^\]]*\]\]/gi, "")
+  return speakableTables(text.replace(/\[\[(?:fonte|cita[cç][aã]o|extern[ao]):[^\]]*\]\]/gi, ""))
     .replace(/\[([^\]]+)\]\((?:[^()]+|\([^()]*\))*\)/g, "$1")
     .replace(/!\[([^\]]*)\]/g, "$1")
     .replace(/^\s{0,3}(?:>\s*|[-+]\s+|#{1,6}\s+)/gm, "")
