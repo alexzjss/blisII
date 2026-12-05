@@ -100,7 +100,7 @@ export default function OverviewPage({ user }: { user: User }) {
   const peak = Math.max(1, ...stages.map(({ count }) => count));
   const reference = deadlines.data?.hoje;
   const weekAgo = Date.now() - 7 * 86_400_000;
-  const recentReviews = data?.atividades.filter((item) => ["revisao", "publicacao"].includes(item.tipo) && item.quando && Date.parse(item.quando) >= weekAgo).length;
+  const recentPublications = data?.atividades.filter((item) => item.tipo === "publicacao" && item.quando && Date.parse(item.quando) >= weekAgo).length;
   return <div className="grid overview-page">
     <section className="welcome-hero">
       <div>
@@ -111,7 +111,7 @@ export default function OverviewPage({ user }: { user: User }) {
           <Link className="btn btn-outline" to="/chat"><Sparkles size={16} /> Perguntar ao Klauz</Link>
         </div>
       </div>
-      {recentReviews != null && <div className="hero-review-count"><strong>{recentReviews}</strong><span>Revisões e publicações</span><small>Nos eventos recentes dos últimos 7 dias</small></div>}
+      {recentPublications != null && <div className="hero-review-count"><strong>{recentPublications}</strong><span>Publicações nos últimos 7 dias</span><small>Entre os eventos recentes do painel</small></div>}
     </section>
     <LoadNotice loading={panel.isLoading || value.isLoading || portfolio.isLoading || deadlines.isLoading} error={panel.error || value.error || portfolio.error || deadlines.error} />
     <div className="overview-indicators">

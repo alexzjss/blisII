@@ -26,7 +26,7 @@ export default function ContractCalendar({ today, deadlines, contracts }: { toda
   const visible = events.filter((event) => event.date.startsWith(prefix));
   const onDay = visible.filter((event) => event.date === selection);
   return <section className="card panel workspace-calendar">
-    <div className="extension-section-head"><div><h2>{monthFormat.format(first)}</h2><small className="muted">{visible.length} {visible.length === 1 ? "evento" : "eventos"}</small></div>
+    <div className="extension-section-head"><div><h2>{monthFormat.format(first).replace(/^./u, (letter) => letter.toLocaleUpperCase("pt-BR"))}</h2><small className="muted">{visible.length} {visible.length === 1 ? "evento" : "eventos"}</small></div>
       <div className="calendar-controls">
         <button className="icon-btn" type="button" aria-label="Mês anterior" onClick={() => setMonthOffset((offset) => offset - 1)}><ChevronLeft size={17} /></button>
         <button className="icon-btn" type="button" aria-label="Próximo mês" onClick={() => setMonthOffset((offset) => offset + 1)}><ChevronRight size={17} /></button>

@@ -22,6 +22,7 @@ import { findingWarning, LegalRuleFields, legalRuleValue, SecurityBadge, Securit
 import { ContractRow, reviewStatuses, Rule, useWorkspacePortfolio } from "./PortfolioData";
 import SuggestedQuestions, { suggestions } from "./SuggestedQuestions";
 import AssistantVoice from "./AssistantVoice";
+import BatchUpload from "./BatchUpload";
 
 type Publisher = string | { name?: string } | null;
 type Publication = { id: number; category: string; value: any; status: string; published_at?: string | null; published_by_name?: string | null; publisher?: Publisher; published_by?: Publisher | number };
@@ -85,6 +86,7 @@ function App() {
           <Route path="/contratos" element={session.data.role !== "cliente" ? <WorkspaceContracts user={session.data} /> : <Navigate to="/portal" replace />} />
           <Route path="/revisoes" element={session.data.role === "advogado" ? <WorkspaceContracts user={session.data} mode="review" /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/fontes" element={session.data.role !== "cliente" ? <WorkspaceContracts user={session.data} mode="sources" /> : <Navigate to="/portal" replace />} />
+          <Route path="/envio-em-lote" element={session.data.role !== "cliente" ? <BatchUpload user={session.data} /> : <Navigate to="/portal" replace />} />
           <Route path="/como-decide" element={session.data.role === "advogado" ? <DecisionPipeline /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/portal" element={session.data.role === "cliente" ? <PortalPage user={session.data} /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/admin" element={session.data.role === "admin" ? <AdminPage /> : <Navigate to={landing(session.data)} replace />} />
@@ -126,6 +128,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => void }) {
     ...(!client ? [{ to: "/contratos", label: "Contratos", icon: FileText }] : []),
     ...(!client && !admin ? [{ to: "/revisoes", label: "Revisões e publicação", icon: ShieldCheck }] : []),
     ...(!client ? [{ to: "/fontes", label: "Fontes e evidências", icon: BookOpen }] : []),
+    ...(!client ? [{ to: "/envio-em-lote", label: "Envio em lote", icon: UploadCloud }] : []),
     { to: "/prazos", label: "Prazos e avisos", icon: CalendarClock },
     { to: "/duvidas", label: client ? "Minhas dúvidas" : "Dúvidas", icon: MessageSquareText, count: open },
     ...(!client ? [{ to: "/auditoria", label: "Auditoria", icon: Clock3 }, { to: "/qualidade", label: "Qualidade", icon: FileCheck2 }] : []),
