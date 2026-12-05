@@ -34,7 +34,7 @@ export default function AuditPage({ user, renderAnswer }: { user: User; renderAn
       {events.data && (!rows.length ? <p className="extension-empty">Nenhum evento corresponde aos filtros.</p> : <ol className="audit-timeline">{rows.map((event) => <li key={event.id}>
         <span className="audit-dot"><History size={14} /></span>
         <div><div className="audit-meta"><span className={`badge ${event.tipo === "alerta_seguranca" ? "badge-red" : "badge-blue"}`}>{names[event.tipo] || event.tipo}</span><time dateTime={event.quando}>{localTime(event.quando)}</time></div>
-          <h3>{formatDatesInText(labelCategories(event.resumo))}</h3><p className="muted">{event.usuario || "Sistema"}{event.contrato && ` · ${event.contrato}`}</p>
+          <h3>{event.tipo === "upload" ? event.resumo : formatDatesInText(labelCategories(event.resumo))}</h3><p className="muted">{event.usuario || "Sistema"}{event.contrato && ` · ${event.contrato}`}</p>
           {!event.trace_id && Object.keys(event.detalhes || {}).length > 0 && <details className="extension-details"><summary>Detalhes do evento</summary><pre>{readable(event.detalhes)}</pre></details>}
         </div>
         {event.trace_id != null && <button className="btn btn-outline" onClick={() => setTrace(event.trace_id)}>Abrir rastreio <ArrowRight size={15} /></button>}

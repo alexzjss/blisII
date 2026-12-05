@@ -165,7 +165,7 @@ export default function OverviewPage({ user }: { user: User }) {
         </section>
         <section className="card panel"><div className="extension-section-head"><h2>Atividade recente</h2><Link to="/auditoria" className="overview-company-link">Abrir auditoria <ArrowRight size={14} /></Link></div>
           {data.atividades.length ? <ul className="overview-list">{data.atividades.map((event) => <li key={event.id}>
-            <span className="audit-dot"><History size={14} /></span><div><strong>{formatDatesInText(labelCategories(event.resumo))}</strong><small>{[event.contrato, event.usuario || "Sistema", localTime(event.quando)].filter(Boolean).join(" · ")}</small></div>
+            <span className="audit-dot"><History size={14} /></span><div><strong>{event.tipo === "upload" ? event.resumo : formatDatesInText(labelCategories(event.resumo))}</strong><small>{[event.contrato, event.usuario || "Sistema", localTime(event.quando)].filter(Boolean).join(" · ")}</small></div>
           </li>)}</ul> : <p className="extension-empty">Nenhuma atividade registrada.</p>}
         </section>
       </div>
