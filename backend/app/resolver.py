@@ -592,9 +592,10 @@ def resolve(contract, documents, facts, links):
         unit = _notice_unit(notice)
         if end_date and isinstance(notice_days, int) and not isinstance(notice_days, bool) and unit == "corridos":
             result = end_date - timedelta(days=notice_days)
+            end_date_sources = [] if "end_date" in date_overrides else output["vigencia"].evidence
             evidence_ids = list(dict.fromkeys(
                 e["id"] for e in (
-                    output["vigencia"].evidence
+                    end_date_sources
                     + output["renovacao"].evidence
                     + output["aviso_nao_renovacao"].evidence
                 )

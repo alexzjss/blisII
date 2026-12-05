@@ -1,6 +1,7 @@
 from datetime import date
 from types import SimpleNamespace
 
+import pytest
 from sqlalchemy.orm import sessionmaker
 
 from backend.app import worker
@@ -9,9 +10,8 @@ from backend.app.models import AuditEvent, Contract, Document, DocumentFact, Fin
 from test_authorization import scoped_api
 
 
-def test_flagged_calculation_dependency_requires_correction_and_is_hidden_from_agent(
-    scoped_api, monkeypatch
-):
+@pytest.fixture
+def flagged_deadline(scoped_api, monkeypatch):
     client, db, ids, customer = scoped_api
     contract = db.get(Contract, ids["contract_b"])
     contract.metadata_pending = ["end_date"]
@@ -27,13 +27,13 @@ def test_flagged_calculation_dependency_requires_correction_and_is_hidden_from_a
     flagged.populate_contract = True
     db.query(DocumentFact).filter_by(document_id=flagged.id).delete()
     text = "Prazo confidencial de vigência em 31/01/2027."
-    for category, value in (
-        ("vigencia", {"data_termino": "2027-01-31"}),
-        ("renovacao", {"renovacao_automatica": True}),
+    for document_id, category, value, quote in (
+        (flagged.id, "vigencia", {"data_termino": "2027-01-31"}, text),
+        (notice_doc.id, "renovacao", {"renovacao_automatica": True}, "Renovação automática."),
     ):
         db.add(DocumentFact(
-            document_id=flagged.id, category=category, value_json=value,
-            quote=text, quote_verified=True, page=1, clause_ref="Cláusula 4",
+            document_id=document_id, category=category, value_json=value,
+            quote=quote, quote_verified=True, page=1, clause_ref="Cláusula 4",
         ))
     db.commit()
 
@@ -44,6 +44,35 @@ def test_flagged_calculation_dependency_requires_correction_and_is_hidden_from_a
     worker.process_document(flagged.id)
     db.refresh(flagged)
     db.refresh(contract)
+    return client, db, customer, contract, notice_doc, flagged
+
+
+def _latest_notice(db, contract):
+    return db.query(Finding).filter_by(
+        contract_id=contract.id, category="aviso_nao_renovacao"
+    ).order_by(Finding.id.desc()).first()
+
+
+def _login_lawyer(client, db):
+    lawyer = db.query(User).filter_by(role="advogado").one()
+    assert client.post("/api/auth/login", json={
+        "email": lawyer.email, "password": "senha",
+    }).status_code == 200
+
+
+def _correct_and_publish_notice(client, notice):
+    finding_url = f"/api/findings/{notice.id}"
+    assert client.post(f"{finding_url}/review", json={
+        "decision": "corrigir", "justification": "Prazo conferido com o documento original.",
+        "new_value": notice.value_json,
+    }).status_code == 200
+    published = client.post(f"{finding_url}/publish", json={})
+    assert published.status_code == 200
+    return published.json()["id"]
+
+
+def test_flagged_calculation_dependency_requires_correction_and_is_hidden_from_agent(flagged_deadline):
+    client, db, customer, contract, notice_doc, flagged = flagged_deadline
     assert flagged.processing_status == "concluido"
     assert flagged.alerta_seguranca == worker.SECURITY_ALERT_REASON
     assert contract.end_date is None
@@ -51,9 +80,7 @@ def test_flagged_calculation_dependency_requires_correction_and_is_hidden_from_a
     assert processing.data_json["alerta_seguranca"] == flagged.alerta_seguranca
 
     category = "aviso_nao_renovacao"
-    notice = db.query(Finding).filter_by(contract_id=contract.id, category=category).order_by(
-        Finding.id.desc()
-    ).first()
+    notice = _latest_notice(db, contract)
     assert {item["document_id"] for item in notice.evidence_json} == {notice_doc.id}
     flagged_source = f"{flagged.id}:1:Cláusula 4"
     assert flagged_source in notice.calculation_json["evidence_ids"]
@@ -78,9 +105,7 @@ def test_flagged_calculation_dependency_requires_correction_and_is_hidden_from_a
     assert any(row.get("gap_reason") == worker.SECURITY_ALERT_REASON and row["valor"] is None for row in history)
     assert not any(row["valor"] == notice.value_json for row in history)
 
-    assert client.post("/api/auth/login", json={
-        "email": lawyer.email, "password": "senha",
-    }).status_code == 200
+    _login_lawyer(client, db)
     finding_url = f"/api/findings/{notice.id}"
     assert client.post(f"{finding_url}/review", json={
         "decision": "confirmar", "justification": "Conferência preliminar.",
@@ -90,8 +115,17 @@ def test_flagged_calculation_dependency_requires_correction_and_is_hidden_from_a
     assert batch.status_code == 200
     assert batch.json() == {"publicados": 0}
 
-    assert client.post(f"{finding_url}/review", json={
-        "decision": "corrigir", "justification": "Prazo conferido com o documento original.",
-        "new_value": notice.value_json,
-    }).status_code == 200
-    assert client.post(f"{finding_url}/publish", json={}).status_code == 200
+    _correct_and_publish_notice(client, notice)
+
+
+def test_manual_end_date_displaces_flagged_calculation_source(flagged_deadline):
+    client, db, _, contract, _, flagged = flagged_deadline
+    _login_lawyer(client, db)
+    edited = client.patch(f"/api/contracts/{contract.id}", json={"end_date": "2027-02-15"})
+    assert edited.status_code == 200
+    notice = _latest_notice(db, contract)
+    assert notice.calculation_json["data_base"] == "2027-02-15"
+    assert notice.calculation_json["resultado"] == "2027-01-01"
+    assert f"{flagged.id}:1:Cláusula 4" not in notice.calculation_json["evidence_ids"]
+    assert notice.gap_reason is None
+    assert notice.status == "aguardando_revisao"
