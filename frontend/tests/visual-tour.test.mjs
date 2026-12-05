@@ -51,6 +51,29 @@ reviewCase("sair da sessão cancela o tour mesmo durante uma troca de perfil", a
   assert.equal(loginCalls, 1);
 });
 
+async function restoreStep(page, index, data) {
+  await page.goto(origin + "/login");
+  await page.evaluate(({ key, index, data }) => sessionStorage.setItem(key, JSON.stringify({
+    index, paused: true, complete: false, data,
+  })), { key: storageKey, index, data });
+  await page.reload();
+}
+
+reviewCase("a dúvida restaurada é aberta sem novo envio", async (page) => {
+  let sends = 0;
+  await page.route("**/api/questions", (route) => {
+    if (route.request().method() === "POST") {
+      sends++;
+      return route.fulfill({ status: 500, json: { detail: "Envio duplicado" } });
+    }
+    return route.fulfill({ json: [{ id: 42, text: "Dúvida já enviada", status: "aberta" }] });
+  });
+  await restoreStep(page, 5, { contract: 1, questionId: 42 });
+  await expect(page.locator(".tour-card [data-tour-phase]")).toHaveAttribute("data-tour-phase", "ready");
+  await expect(page.getByRole("heading", { name: "Dúvida já enviada" })).toBeVisible();
+  assert.equal(sends, 0);
+});
+
 test("o roteiro visual percorre a carteira local sem intervenção depois do início", { skip: !origin, timeout: 240_000 }, async () => {
   assert.match(new URL(origin).hostname, /^(localhost|127\.0\.0\.1)$/);
   const browser = await chromium.launch();

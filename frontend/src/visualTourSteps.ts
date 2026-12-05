@@ -97,6 +97,7 @@ export const tourSteps = [
     titulo: "Uma dúvida chega ao escritório",
     texto: "A equipe pede confirmação sobre o prazo. A dúvida fica vinculada ao contrato e à trilha da conversa com a IA.",
     async acao(c) {
+      if (c.questionId != null) return;
       const result = await api<{ id: number }>("/questions", jsonPost({
         contract_id: c.contract, agent_trace_id: c.trace, text: "O escritório pode confirmar o prazo vigente para avisar a não renovação do contrato Alfa?"
       }));
