@@ -754,6 +754,8 @@ def contract_comparacao(
 
 
 def _map_audit_tipo(entity: str, action: str) -> str:
+    if action == "exportacao":
+        return "exportacao"
     if action in ("etapa", "negociacao", "negociacao_removida"):
         return "negociacao" if action.startswith("negociacao") else "etapa"
     if entity == "mcp" or action == "mcp":
@@ -781,6 +783,8 @@ def _map_audit_tipo(entity: str, action: str) -> str:
 
 def _audit_resumo(ev: AuditEvent, tipo: str, pub_by_id: dict[int, Publication]) -> str:
     data = ev.data_json or {}
+    if tipo == "exportacao":
+        return f"Exportou dados ({data.get('escopo', 'carteira')})"
     if tipo == "etapa":
         return f"Etapa: {data.get('de')} → {data.get('para')}"
     if tipo == "negociacao":
@@ -852,6 +856,7 @@ def list_auditoria(
         ev_company_id = data.get("company_id")
         if ev_company_id is None and ev_contract_id in contract_by_id:
             ev_company_id = contract_by_id[ev_contract_id].company_id
+        ev_company_ids = set(data.get("company_ids") or [])
 
         if contract_id is not None and ev_contract_id != contract_id:
             continue
@@ -859,7 +864,12 @@ def list_auditoria(
             continue
         if ev_contract_id is None and ev_company_id is not None and ev_company_id not in company_ids:
             continue
-        if ev_contract_id is None and ev_company_id is None and user.role != "admin":
+        if ev_company_ids and not ev_company_ids.issubset(company_ids):
+            continue
+        if (
+            ev_contract_id is None and ev_company_id is None
+            and not ev_company_ids and user.role != "admin"
+        ):
             continue
 
         tipo = _map_audit_tipo(ev.entity, ev.action)

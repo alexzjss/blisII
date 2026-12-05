@@ -341,14 +341,31 @@ def _sort_date(value):
     return datetime.combine(value, time.min, tzinfo=timezone.utc)
 
 
-@router.get("/api/contracts/{contract_id}/linha-do-tempo")
-def contract_timeline(
-    contract_id: int, db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    contract = get_contract(db, user, contract_id)
+def build_contract_timeline(db, user, contract):
     client = user.role == "cliente"
     eventos = []
+    client_source_ids = set()
+    if client:
+        cited_ids = {
+            int(evidence["document_id"])
+            for publication in db.query(Publication).filter(
+                Publication.contract_id == contract.id,
+                Publication.status.in_(("publicado", "historico")),
+            ).all()
+            for evidence in publication.evidence_json or []
+            if isinstance(evidence, dict) and str(evidence.get("document_id", "")).isdigit()
+        }
+        if cited_ids:
+            client_source_ids = {
+                row.id for row in db.query(Document).filter(
+                    Document.id.in_(cited_ids),
+                    Document.contract_id == contract.id,
+                    Document.company_id == contract.company_id,
+                    Document.visibility == "compartilhado",
+                    Document.alerta_seguranca.is_(None),
+                    Document.archived_at.is_(None),
+                ).all()
+            }
     records = db.query(NegotiationRecord).filter_by(
         contract_id=contract.id, archived_at=None
     ).all()
@@ -357,9 +374,11 @@ def contract_timeline(
             continue
         author = db.query(User).filter_by(id=record.author_id).first()
         document_id = record.document_id
-        if document_id is not None and not db.query(Document.id).filter_by(
-            id=document_id, contract_id=contract.id, archived_at=None
-        ).first():
+        if document_id is not None and (
+            document_id not in client_source_ids if client else not db.query(Document.id).filter_by(
+                id=document_id, contract_id=contract.id, archived_at=None
+            ).first()
+        ):
             document_id = None
         eventos.append((_sort_date(record.occurred_on), {
             "id": f"neg-{record.id}", "tipo": "negociacao",
@@ -373,7 +392,11 @@ def contract_timeline(
         }))
     doc_query = db.query(Document).filter_by(contract_id=contract.id, archived_at=None)
     if client:
-        doc_query = doc_query.filter_by(visibility="compartilhado")
+        doc_query = doc_query.filter(
+            Document.visibility == "compartilhado",
+            Document.alerta_seguranca.is_(None),
+            Document.id.in_(client_source_ids),
+        ) if client_source_ids else doc_query.filter(Document.id.is_(None))
     for doc in doc_query.all():
         formalized = (
             doc.kind != "minuta" and doc.formal_status not in (
@@ -420,3 +443,12 @@ def contract_timeline(
         "etapa": contract.stage, "etapas_validas": list(CONTRACT_STAGES),
         "eventos": [row for _, row in eventos],
     }
+
+
+@router.get("/api/contracts/{contract_id}/linha-do-tempo")
+def contract_timeline(
+    contract_id: int, db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    contract = get_contract(db, user, contract_id)
+    return build_contract_timeline(db, user, contract)

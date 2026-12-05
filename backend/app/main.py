@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
-from . import agent, mcp_server, routes_ics_busca, routes_painel, routes_recursos
+from . import agent, mcp_server, routes_exportacao, routes_ics_busca, routes_painel, routes_recursos
 from .db import create_tables, get_db
 from .document_upload import enqueue_upload
 from .extraction import quote_range
@@ -497,6 +497,7 @@ def create_app(start_worker=True, initialize_db=True):
 
     api.include_router(routes_recursos.router)
     api.include_router(routes_painel.router)
+    api.include_router(routes_exportacao.router)
 
     @api.get("/api/contracts/{contract_id}/history")
     def contract_history(contract_id: int, db: Session = Depends(get_db),
