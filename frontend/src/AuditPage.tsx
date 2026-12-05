@@ -37,7 +37,7 @@ export default function AuditPage({ user, renderAnswer }: { user: User; renderAn
           <h3>{event.tipo === "upload" ? event.resumo : formatDatesInText(labelCategories(event.resumo))}</h3><p className="muted">{event.usuario || "Sistema"}{event.contrato && ` · ${event.contrato}`}</p>
           {!event.trace_id && Object.keys(event.detalhes || {}).length > 0 && <details className="extension-details"><summary>Detalhes do evento</summary><pre>{readable(event.detalhes)}</pre></details>}
         </div>
-        {event.trace_id != null && <button className="btn btn-outline" onClick={() => setTrace(event.trace_id)}>Abrir rastreio <ArrowRight size={15} /></button>}
+        {event.trace_id != null && <button className="btn btn-outline" data-audit-trace={event.trace_id} onClick={() => setTrace(event.trace_id)}>Abrir rastreio <ArrowRight size={15} /></button>}
       </li>)}</ol>)}
     </section>
     {trace != null && <TraceDrawer user={user} id={trace} close={() => setTrace(null)} renderAnswer={renderAnswer} />}

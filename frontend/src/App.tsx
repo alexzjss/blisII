@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle, ArrowLeft, ArrowRight, Building2, CalendarClock, Check, CheckCircle2,
   ChevronRight, CircleHelp, Clock3, Download, ExternalLink, FileCheck2, FileText, LoaderCircle, ScanLine,
-  BookOpen, House, LogOut, MessageSquareText, Moon, RotateCcw, Scale, Send, Settings, ShieldCheck, Sparkles, Sun, UploadCloud, X,
+  BookOpen, House, LogOut, MessageSquareText, Moon, Play, RotateCcw, Scale, Send, Settings, ShieldCheck, Sparkles, Sun, UploadCloud, X,
 } from "lucide-react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, categoryNames, moneyDate } from "./api";
@@ -31,6 +31,8 @@ import GlobalSearch from "./GlobalSearch";
 import { CalendarExport, McpPanel } from "./WorkspaceTools";
 import DataExport, { ExportDataLink } from "./DataExport";
 import WorkspaceLibrary from "./WorkspaceLibrary";
+import GuidedDemo from "./GuidedDemo";
+import { TourButton, useVisualTour } from "./VisualTour";
 import MobileNavigation from "./MobileNavigation";
 import MobileEvidence, { useMobileKeyboard } from "./MobileEvidence";
 import AccessibilityPanel, { RouteHeadingFocus } from "./AccessibilityPanel";
@@ -74,24 +76,27 @@ function App() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [signedOut, setSignedOut] = useState(false);
+  const acceptLogin = (user: User) => {
+    queryClient.setQueryData(["me"], user);
+    setSignedOut(false);
+  };
+  const tour = useVisualTour(acceptLogin);
   const session = useQuery<User>({
     queryKey: ["me"], queryFn: () => api("/me"), enabled: !signedOut, retry: false, refetchOnWindowFocus: false,
   });
   if (session.isLoading) return <LoadingState />;
   if (signedOut || !session.data) {
+    if (location.pathname === "/demo-guiada") return <><DemoEntry onStart={tour.onStart} standalone />{tour.overlay}</>;
     return location.pathname === "/login"
-      ? <LoginPage onLogin={(user) => {
-        queryClient.setQueryData(["me"], user);
-        setSignedOut(false);
-      }} />
+      ? <><LoginPage onLogin={acceptLogin} onTour={tour.onStart} />{tour.overlay}</>
       : <Navigate to="/login" replace />;
   }
   if (location.pathname === "/login" || location.pathname === "/") {
     return <Navigate to={landing(session.data)} replace />;
   }
-  return (
-    <div className="app-shell">
-      <Header user={session.data} onLogout={async () => {
+  return <>
+    <div className="app-shell" key={session.data.id} data-session-user={session.data.id}>
+      <Header user={session.data} onTour={tour.onStart} onLogout={async () => {
         await api("/auth/logout", { method: "POST" });
         setSignedOut(true);
         queryClient.clear();
@@ -105,8 +110,9 @@ function App() {
           <Route path="/contratos" element={session.data.role !== "cliente" ? <WorkspaceContracts user={session.data} /> : <Navigate to="/portal" replace />} />
           <Route path="/revisoes" element={session.data.role === "advogado" ? <WorkspaceLibrary user={session.data} mode="review" /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/fontes" element={session.data.role !== "cliente" ? <WorkspaceLibrary user={session.data} mode="sources" /> : <Navigate to="/portal" replace />} />
-          <Route path="/envio-em-lote" element={session.data.role !== "cliente" ? <BatchUpload user={session.data} /> : <Navigate to="/portal" replace />} />
+          <Route path="/envio-em-lote" element={session.data.role !== "cliente" ? <BatchUpload user={session.data} tourPreviews={tour.previews} /> : <Navigate to="/portal" replace />} />
           <Route path="/exportar-dados" element={<DataExport key={location.search} user={session.data} />} />
+          <Route path="/demo-guiada" element={<DemoEntry onStart={tour.onStart} />} />
           <Route path="/como-decide" element={session.data.role === "advogado" ? <DecisionPipeline /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/portal" element={session.data.role === "cliente" ? <PortalPage user={session.data} /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/admin" element={session.data.role === "admin" ? <AdminPage /> : <Navigate to={landing(session.data)} replace />} />
@@ -121,11 +127,23 @@ function App() {
         <RouteHeadingFocus />
       </main>
       <FloatingAssistant key={session.data.id} user={session.data} />
-    </div>
-  );
+    </div>{tour.overlay}
+  </>;
 }
 
-function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> }) {
+function DemoEntry({ onStart, standalone }: { onStart: () => void; standalone?: boolean }) {
+  const [technical, setTechnical] = useState(false);
+  return <div className="tour-entry grid">
+    <section className="card panel"><h1>Demonstração guiada</h1>
+      <p>Veja o Klauz em ação, da carteira do cliente à revisão e publicação pelo escritório.</p>
+      <div className="tour-controls"><TourButton onStart={onStart} /><button className="btn btn-outline" onClick={() => setTechnical(!technical)} aria-expanded={technical}>Modo técnico</button>
+        {standalone && <Link to="/login" className="btn btn-quiet">Voltar ao login</Link>}</div>
+    </section>
+    {technical && <GuidedDemo standalone={standalone} />}
+  </div>;
+}
+
+function Header({ user, onLogout, onTour }: { user: User; onLogout: () => Promise<void>; onTour: () => void }) {
   const logout = useMutation({ mutationFn: async () => onLogout() });
   const questions = useQuestions(user, user.role === "advogado");
   const open = questions.data?.filter((question) => question.status === "aberta").length || 0;
@@ -142,6 +160,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> 
     { to: "/duvidas", label: client ? "Minhas dúvidas" : "Dúvidas", icon: MessageSquareText, count: open, tab: client ? "Dúvidas" : undefined },
     ...(!client ? [{ to: "/auditoria", label: "Auditoria", icon: Clock3 }, { to: "/qualidade", label: "Qualidade", icon: FileCheck2 }] : []),
     ...(!client && !admin ? [{ to: "/como-decide", label: "Como o Klauz decide", icon: Scale }] : []),
+    ...(!client ? [{ to: "/demo-guiada", label: "Demo guiada", icon: Play }] : []),
     ...(admin ? [{ to: "/admin", label: "Administração", icon: Settings }] : []),
     { to: "/exportar-dados", label: "Exportar dados", icon: Download },
     { to: "/chat", label: "Perguntar ao Klauz", icon: Sparkles, tab: "Chat" },
@@ -159,6 +178,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> 
       <span className="workspace-top-label"><Building2 size={16} /> {client ? "Portal da empresa" : "Gestão contratual"}</span>
       <div className="workspace-tools">
         <GlobalSearch userId={user.id} />
+        <TourButton compact onStart={onTour} />
         <span className="workspace-date">{new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" })}</span>
         <Alerts key={user.id} user={user} />
         <AccessibilityPanel />
@@ -187,7 +207,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> 
   </>;
 }
 
-function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
+function LoginPage({ onLogin, onTour }: { onLogin: (user: User) => void; onTour: () => void }) {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -250,6 +270,8 @@ function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
                 <ChevronRight className="demo-chevron" size={14} aria-hidden="true" />
               </button>)}
             </div>
+            <Link to="/demo-guiada" className="breadcrumb"><Play size={14} /> Abrir demo guiada</Link>
+            <TourButton onStart={onTour} />
           </section>
           <div className="login-fields">
             <div className="field"><label htmlFor="email">E-mail</label><input id="email" className="input" type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
@@ -545,7 +567,7 @@ function ContractPage({ user }: { user: User }) {
     {tab === "comparacao" && <ComparisonPanel user={user} contractId={contract.id} code={contract.code} publications={contract.publications || []} formatRule={formatRule} />}
     {tab === "negociacao" && <ContractTimeline key={contract.id} user={user} id={contract.id} documents={contract.documents || []} refresh={refresh} />}
     {tab === "achados" && !isClient && <FindingsPanel contract={contract} findings={findings} onChanged={refresh} />}
-    {tab === "documentos" && <DocumentsPanel contract={contract} isClient={isClient} onChanged={refresh} />}
+    {tab === "documentos" && <div data-tour-documents><DocumentsPanel contract={contract} isClient={isClient} onChanged={refresh} /></div>}
     {tab === "historico" && <HistoryPanel contractId={id} publications={contract.publications || []} isClient={isClient} />}
   </>;
 }
@@ -604,7 +626,7 @@ function ContractSummary({ contract, isClient }: { contract: any; isClient: bool
       const value = current?.value || current?.value_json;
       const evidence = current?.evidence || [];
       const display = formatRule(category, value);
-      return <section className="card rule-detail" key={category}>
+      return <section className="card rule-detail" key={category} data-rule={category}>
         <h3>{categoryNames[category]}</h3>
         <p>{display || (current?.gap_reason ? "Revisão necessária" : "Aguardando análise")}</p>
         <LegalRuleFields category={category} value={legalRuleValue(category, value, contract.code)} />
@@ -1029,7 +1051,7 @@ function ChatWorkspace({ user, contractId, selected, company, contracts, initial
     <section className="card chat-window">
       {!compact && <div className="chat-heading"><span className="kpi-icon"><img className="chat-symbol" src="/klaus-symbol.svg" alt="" /></span><div><h2>{user.role === "cliente" ? "Conversa com o Klauz" : "Assistente da carteira"}</h2><span className="doc-subtitle">Fontes e contexto autorizados</span></div></div>}
       <div className="chat-messages" ref={scrollArea} role="log" aria-label="Conversa">
-        {messages.map((message, index) => <div key={`${index}-${message.role}`} className={cx("message", message.role)}>
+        {messages.map((message, index) => <div key={`${index}-${message.role}`} className={cx("message", message.role)} data-trace={message.result?.trace_id ?? message.result?.agent_trace_id}>
           {message.result ? <VerifiedAnswer result={message.result} onSource={setSelectedEvidence} />
             : message.text.startsWith("IA indisponível") ? <div className="chat-unavailable"><AlertCircle size={16} /><div><strong>IA indisponível — conteúdo publicado continua acessível.</strong><Link to={landing(user)} className="breadcrumb">Consultar carteira <ArrowRight size={13} /></Link></div></div>
             : message.text}

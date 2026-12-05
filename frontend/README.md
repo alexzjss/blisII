@@ -25,3 +25,15 @@ KLAUZ_ADMIN_TEST_URL=http://localhost:8013 node --test tests/admin-dates-alerts.
 ```
 
 O teste usa Chrome via Playwright e cria registros de administração, configura alertas e altera datas do contrato de demonstração. Não execute em uma carteira que precise ser preservada. Opcionalmente, defina `KLAUZ_SCREENSHOTS` para salvar capturas; nenhuma captura exibe senhas temporárias.
+
+### Demo guiada
+
+Clique **Iniciar demonstração** na tela de login, na barra superior ou em `/demo-guiada`. Após a confirmação, o tour percorre as telas reais, troca a sessão entre os perfis de demonstração e termina como cliente Aurora. O reset exclui todos os contratos e documentos que não fazem parte da carteira inicial da demonstração; use apenas uma stack descartável.
+
+O **Modo técnico** em `/demo-guiada` mostra as verificações detalhadas e usa tokens Bearer sem alterar o login atual.
+
+Para verificar o fluxo automático contra uma stack local descartável:
+
+```sh
+KLAUZ_TOUR_TEST_URL=http://localhost:5180 node --test tests/visual-tour.test.mjs
+```
