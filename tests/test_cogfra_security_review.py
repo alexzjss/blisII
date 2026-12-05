@@ -129,3 +129,25 @@ def test_manual_end_date_displaces_flagged_calculation_source(flagged_deadline):
     assert f"{flagged.id}:1:Cláusula 4" not in notice.calculation_json["evidence_ids"]
     assert notice.gap_reason is None
     assert notice.status == "aguardando_revisao"
+
+
+def test_reanalysis_preserves_only_unchanged_corrected_deadline(flagged_deadline):
+    client, db, _, contract, _, flagged = flagged_deadline
+    _login_lawyer(client, db)
+    publication_id = _correct_and_publish_notice(client, _latest_notice(db, contract))
+
+    worker._analyze_contract(db, contract)
+    unchanged = _latest_notice(db, contract)
+    assert unchanged.linked_publication_id == publication_id
+    assert unchanged.status == "revisado"
+    assert unchanged.gap_reason is None
+
+    date_fact = db.query(DocumentFact).filter_by(document_id=flagged.id, category="vigencia").one()
+    date_fact.value_json = {"data_termino": "2027-02-05"}
+    db.flush()
+    worker._analyze_contract(db, contract)
+    changed = _latest_notice(db, contract)
+    assert changed.calculation_json["data_base"] == "2027-02-05"
+    assert changed.linked_publication_id is None
+    assert changed.status == "revisao_necessaria"
+    assert changed.gap_reason == worker.SECURITY_ALERT_REASON

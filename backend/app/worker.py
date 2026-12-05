@@ -23,6 +23,7 @@ from .models import (
     DocumentFact,
     Finding,
     Publication,
+    Review,
 )
 from .resolver import SECURITY_ALERT_REASON, resolve
 from .storage import storage_backend
@@ -49,8 +50,9 @@ def detect_prompt_injection(pages):
     return SECURITY_ALERT_REASON if any(pattern.search(text) for pattern in _INJECTION_PATTERNS) else None
 
 
-def enforce_security_review(findings, alert_document_ids):
+def enforce_security_review(findings, alert_document_ids, corrected_publications=None):
     alert_document_ids = {str(document_id) for document_id in alert_document_ids}
+    corrected_publications = corrected_publications or {}
     alerted_sources = {
         item["id"]
         for finding in findings
@@ -62,8 +64,11 @@ def enforce_security_review(findings, alert_document_ids):
         calculation = finding.get("calculation_json") or {}
         if (any(str(item.get("document_id")) in alert_document_ids for item in evidence)
                 or alerted_sources.intersection(calculation.get("evidence_ids") or [])):
+            if corrected_publications.get(finding.get("publication_id")) == evidence:
+                continue
             finding["status"] = "revisao_necessaria"
             finding["gap_reason"] = SECURITY_ALERT_REASON
+            finding["publication_id"] = None
     return findings
 
 
@@ -89,19 +94,27 @@ def _analyze_contract(db, contract, model_id=None, usage=None):
     links = db.query(AmendmentLink).filter(AmendmentLink.document_id.in_(document_ids)).all()
     resolved = resolve(contract, documents, facts, links)
     publications = {}
-    for publication in db.query(Publication).filter_by(contract_id=contract.id, status="publicado"):
+    corrected = db.query(Review.id).filter(
+        Review.finding_id == Publication.finding_id, Review.decision == "corrigir"
+    ).exists()
+    corrected_publications = {}
+    for publication, was_corrected in db.query(Publication, corrected).filter(
+        Publication.contract_id == contract.id, Publication.status == "publicado"
+    ):
         publications[publication.category] = {
             "id": publication.id,
             "value_json": publication.value_json,
             "evidence_json": publication.evidence_json,
             "calculation_json": publication.calculation_json,
         }
+        if was_corrected:
+            corrected_publications[publication.id] = publication.evidence_json or []
     current_seq = db.query(func.max(AnalysisRun.seq)).filter_by(contract_id=contract.id).scalar()
     outcome = prepare_findings(run.seq, current_seq, resolved, publications)
     alert_document_ids = {
         document.id for document in documents if document.alerta_seguranca
     }
-    enforce_security_review(outcome["findings"], alert_document_ids)
+    enforce_security_review(outcome["findings"], alert_document_ids, corrected_publications)
     run.status = "concluido"
     run.finished_at = datetime.now(timezone.utc)
     run.context_snapshot_json = {
