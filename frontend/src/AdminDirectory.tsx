@@ -54,7 +54,7 @@ export default function AdminDirectory() {
     {edit && <DirectoryEditor edit={edit} companies={rows} close={() => setEdit(undefined)} saved={saved} />}
     {temporary && <Overlay title="Senha temporária" close={() => setTemporary(undefined)}>
       <p>Copie a senha agora. Ela não será mostrada novamente depois de fechar.</p>
-      <label className="field">Senha temporária<input data-dialog-focus readOnly autoComplete="off" value={temporary} onFocus={(event) => event.currentTarget.select()} /></label>
+      <label className="field">Senha temporária<input className="input" data-dialog-focus readOnly autoComplete="off" value={temporary} onFocus={(event) => event.currentTarget.select()} /></label>
       <button className="btn btn-primary" onClick={async () => {
         try { await navigator.clipboard.writeText(temporary); setCopyStatus("Senha copiada."); }
         catch { setCopyStatus("Não foi possível copiar automaticamente. Selecione e copie a senha."); }
@@ -106,12 +106,12 @@ function DirectoryEditor({ edit, companies, close, saved }: { edit: Edit; compan
   return <Overlay title={title} close={() => { if (!pending) close(); }}>
     <form className="grid" onSubmit={submit}>
       <LoadNotice error={error} />
-      {(edit.kind === "empresa" || edit.kind === "usuário") && <label className="field">Nome<input name="nome" defaultValue={edit.row?.nome} data-dialog-focus required /></label>}
-      {edit.kind === "empresa" && <label className="field">CNPJ<input name="cnpj" defaultValue={edit.row?.cnpj} inputMode="numeric" required /></label>}
+      {(edit.kind === "empresa" || edit.kind === "usuário") && <label className="field">Nome<input className="input" name="nome" defaultValue={edit.row?.nome} data-dialog-focus required /></label>}
+      {edit.kind === "empresa" && <label className="field">CNPJ<input className="input" name="cnpj" defaultValue={edit.row?.cnpj} inputMode="numeric" required /></label>}
       {edit.kind === "usuário" && <>
-        {!edit.row && <label className="field">E-mail<input type="email" name="email" required /></label>}
-        <label className="field">Perfil<select value={profile} onChange={(event) => setProfile(event.target.value as Profile)}>{Object.entries(profiles).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-        {profile === "cliente" && <label className="field">Empresa<select name="empresa" required defaultValue={edit.row?.empresa_id ?? ""}><option value="">Selecione uma empresa</option>{companies.map((company) => <option key={company.id} value={company.id}>{company.nome}{!company.ativa ? " (inativa)" : ""}</option>)}</select></label>}
+        {!edit.row && <label className="field">E-mail<input className="input" type="email" name="email" required /></label>}
+        <label className="field">Perfil<select className="input" value={profile} onChange={(event) => setProfile(event.target.value as Profile)}>{Object.entries(profiles).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+        {profile === "cliente" && <label className="field">Empresa<select className="input" name="empresa" required defaultValue={edit.row?.empresa_id ?? ""}><option value="">Selecione uma empresa</option>{companies.map((company) => <option key={company.id} value={company.id}>{company.nome}{!company.ativa ? " (inativa)" : ""}</option>)}</select></label>}
       </>}
       {((edit.kind === "empresa" && edit.row) || (edit.kind === "usuário" && edit.row)) && <label><input type="checkbox" name="ativo" defaultChecked={edit.kind === "empresa" ? edit.row?.ativa : edit.row?.ativo} /> {edit.kind === "empresa" ? "Empresa ativa" : "Usuário ativo"}</label>}
       {edit.kind === "atribuição" && <fieldset className="grid"><legend>Empresas atribuídas</legend>{companies.map((company) => <label key={company.id}><input type="checkbox" name="empresas" value={company.id} defaultChecked={edit.row.empresa_ids.includes(company.id)} /> {company.nome}{!company.ativa ? " (inativa)" : ""}</label>)}</fieldset>}

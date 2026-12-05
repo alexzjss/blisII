@@ -58,9 +58,9 @@ export function ManualDates({ id, changed }: { id: number; changed: () => void }
         {active.length ? <ul className="extension-list">{active.map((row) => <li key={row.id}><div><strong>{fields[row.campo]}: {moneyDate(row.valor)}</strong> <ManualBadge justification={row.justificativa} /><p>{row.justificativa} · {row.autor}</p></div>
           <button className="btn btn-outline" disabled={pending} aria-label={`Remover data manual: ${fields[row.campo]}`} onClick={() => { revoke.reset(); setRemove(row); }}>Remover</button></li>)}</ul> : data.data && <p>Nenhuma data manual ativa.</p>}
         <form className="grid" onSubmit={submit}>
-          <label className="field">Campo<select name="campo" data-dialog-focus>{Object.entries(fields).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label>
-          <label className="field">Data<input type="date" name="valor" required /></label>
-          <label className="field">Justificativa (mínimo de 10 caracteres)<textarea name="justificativa" minLength={10} required /></label>
+          <label className="field">Campo<select className="input" name="campo" data-dialog-focus>{Object.entries(fields).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label>
+          <label className="field">Data<input className="input" type="date" name="valor" required /></label>
+          <label className="field">Justificativa (mínimo de 10 caracteres)<textarea className="input" name="justificativa" minLength={10} required /></label>
           {validation && <p className="alert error" role="alert">{validation}</p>}
           <button className="btn btn-primary" disabled={pending}>{pending ? "Salvando…" : "Salvar data manual"}</button>
           {save.isSuccess && <p role="status">Data manual salva.</p>}

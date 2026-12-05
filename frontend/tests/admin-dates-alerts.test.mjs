@@ -9,7 +9,7 @@ const justification = "Data conferida no documento assinado.";
 
 test("administração, datas manuais e alertas contra a carteira local", { skip: !origin, timeout: 120_000 }, async () => {
   assert.match(new URL(origin).hostname, /^(localhost|127\.0\.0\.1)$/);
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ executablePath: process.env.KLAUZ_CHROME_EXECUTABLE });
   try {
     const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, permissions: ["clipboard-read", "clipboard-write"] });
     const page = await context.newPage();
@@ -19,8 +19,8 @@ test("administração, datas manuais e alertas contra a carteira local", { skip:
     const editedCompany = `Empresa Revisada ${suffix}`;
     const lawyer = `Advogado Teste ${suffix}`;
     const editedLawyer = `Advogado Revisado ${suffix}`;
-    const shot = async (name) => {
-      if (screenshots) await page.screenshot({ path: join(screenshots, `${name}.png`) });
+    const shot = async (name, mask = []) => {
+      if (screenshots) await page.screenshot({ path: join(screenshots, `${name}.png`), mask });
     };
     async function login(role, path) {
       await context.clearCookies();
@@ -33,6 +33,7 @@ test("administração, datas manuais e alertas contra a carteira local", { skip:
       assert.ok((await dialog.getByRole("textbox").inputValue()).length >= 8);
       await dialog.getByRole("button", { name: "Copiar senha" }).click();
       await expect(dialog.getByRole("status")).toHaveText("Senha copiada.");
+      await shot("senha-temporaria-oculta", [dialog.getByRole("textbox")]);
       await dialog.getByRole("button", { name: "Fechar", exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await page.evaluate(() => navigator.clipboard.writeText(""));
@@ -80,23 +81,31 @@ test("administração, datas manuais e alertas contra a carteira local", { skip:
     await dialog.getByLabel(editedCompany, { exact: true }).uncheck();
     await dialog.getByRole("button", { name: "Salvar", exact: true }).click();
     await expect(assignment).toContainText("Nenhuma empresa atribuída");
-    console.log("LIVE: empresa criada, editada, desativada e reativada; usuário criado e editado; senha copiada uma vez na criação e redefinição; atribuição salva e removida.");
+    await page.getByRole("button", { name: `Editar usuário ${editedLawyer}` }).click();
+    await dialog.getByLabel("Usuário ativo").uncheck();
+    await dialog.getByRole("button", { name: "Salvar", exact: true }).click();
+    const account = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: `Editar usuário ${editedLawyer}` }) });
+    await expect(account).toContainText("Inativo");
+    await account.scrollIntoViewIfNeeded();
+    await shot("usuario-inativo");
+    console.log("LIVE: empresa criada, editada, desativada e reativada; usuário criado, editado e desativado; senha copiada uma vez na criação e redefinição; atribuição salva e removida.");
 
     await login("Advogada", "/inicio");
-    const deadlines = await (await page.request.get(origin + "/api/prazos")).json();
-    const alfa = deadlines.itens.find((row) => row.code === "CT-AUR-001");
-    assert.ok(alfa);
-    const activeConfig = { empresa_id: alfa.empresa_id, antecedencias: [30, 7, 0], ativo: true, categorias: ["aviso_nao_renovacao", "termino_vigencia"], canais: ["app", "email_simulado"] };
+    const deadlines = await (await page.request.get(origin + "/api/prazos?horizonte=365")).json();
+    const target = deadlines.itens.find((row) => row.code.startsWith("CT-AUR-") && row.code !== "CT-AUR-001");
+    assert.ok(target, "Expected a second Aurora contract with a published notice deadline");
+    const activeConfig = { empresa_id: target.empresa_id, antecedencias: [30, 7, 0], ativo: true, categorias: ["aviso_nao_renovacao", "termino_vigencia"], canais: ["app", "email_simulado"] };
     assert.ok((await page.request.put(origin + "/api/alertas/config", { data: activeConfig })).ok());
-    const contract = `${origin}/contratos/${alfa.contract_id}`;
+    const contract = `${origin}/contratos/${target.contract_id}`;
     await page.goto(contract);
     await page.getByRole("button", { name: "Datas manuais", exact: true }).click();
     await dialog.getByLabel("Campo").selectOption("data_limite_aviso");
     await dialog.getByLabel("Data", { exact: true }).fill(deadlines.hoje);
-    await dialog.getByLabel("Justificativa").fill("    curta  ");
+    const justificationInput = dialog.getByRole("textbox", { name: /^Justificativa/ });
+    await justificationInput.fill("    curta  ");
     await dialog.getByRole("button", { name: "Salvar data manual" }).click();
     await expect(dialog.getByRole("alert")).toContainText("pelo menos 10 caracteres");
-    await dialog.getByLabel("Justificativa").fill(justification);
+    await justificationInput.fill(justification);
     await dialog.getByRole("button", { name: "Salvar data manual" }).click();
     await expect(dialog.getByText("Data manual salva.")).toBeVisible();
     await expect(dialog.getByTitle(justification)).toBeVisible();
@@ -145,6 +154,14 @@ test("administração, datas manuais e alertas contra a carteira local", { skip:
     await expect(dialog.getByText("Data manual removida.")).toBeVisible();
     await dialog.getByRole("button", { name: "Fechar", exact: true }).click();
     await expect(page.locator(".rule-detail").getByTitle(justification)).toHaveCount(0);
+    const refreshedDeadlines = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/prazos" && response.ok());
+    await page.goto(origin + "/prazos");
+    await refreshedDeadlines;
+    await expect(page.getByText("Vencidos", { exact: true })).toBeVisible();
+    await expect(page.locator(".deadline-item").getByTitle(justification)).toHaveCount(0);
+    const restored = await (await page.request.get(origin + "/api/prazos?horizonte=365")).json();
+    assert.equal(restored.itens.find((row) => row.contract_id === target.contract_id)?.data_limite, target.data_limite);
+    await page.goto(contract);
     for (const [field, label, date] of [
       ["inicio_vigencia", "Início da vigência", "2026-01-02"],
       ["termino_vigencia", "Fim da vigência", "2027-04-02"],
@@ -152,11 +169,12 @@ test("administração, datas manuais e alertas contra a carteira local", { skip:
       await page.getByRole("button", { name: "Datas manuais", exact: true }).click();
       await dialog.getByLabel("Campo").selectOption(field);
       await dialog.getByLabel("Data", { exact: true }).fill(date);
-      await dialog.getByLabel("Justificativa").fill(justification);
+      await justificationInput.fill(justification);
       await dialog.getByRole("button", { name: "Salvar data manual" }).click();
       await expect(dialog.getByText("Data manual salva.")).toBeVisible();
       await dialog.getByRole("button", { name: "Fechar", exact: true }).click();
-      await expect(page.locator(".detail-hero").getByTitle(justification)).toBeVisible();
+      const badge = page.locator(".detail-hero .subtitle").getByTitle(justification);
+      await expect(badge).toBeVisible();
       await page.locator(".detail-actions").getByRole("button", { name: "Editar", exact: true }).click();
       await expect(dialog.getByLabel(new RegExp(label))).toBeDisabled();
       await dialog.getByRole("button", { name: "Cancelar", exact: true }).click();
@@ -165,13 +183,14 @@ test("administração, datas manuais e alertas contra a carteira local", { skip:
       await dialog.getByRole("button", { name: "Confirmar remoção" }).click();
       await expect(dialog.getByText("Data manual removida.")).toBeVisible();
       await dialog.getByRole("button", { name: "Fechar", exact: true }).click();
-      await expect(page.locator(".detail-hero").getByTitle(justification)).toHaveCount(0);
+      await expect(badge).toHaveCount(0);
     }
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator(".mobile-tabs").getByRole("link", { name: "Prazos" })).toBeVisible();
     await page.getByRole("button", { name: /^Abrir alertas/ }).click();
     await expect(dialog).toBeVisible();
     await shot("alertas-mobile");
-    console.log("LIVE: três campos de data manual criados e removidos; aviso visível no contrato, prazos e alertas; edição bloqueada para cliente; sino acessível em 390 px.");
+    console.log(`LIVE: três campos de data manual criados e removidos em ${target.code}; aviso visível no contrato, prazos e alertas; edição bloqueada para cliente; sino acessível em 390 px.`);
   } finally {
     await browser.close();
   }

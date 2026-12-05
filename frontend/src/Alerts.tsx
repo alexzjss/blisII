@@ -42,7 +42,7 @@ function AlertSettings({ user, back }: { user: User; back: () => void }) {
   const config = useQuery({ queryKey: key, queryFn: () => api<Config>(`/alertas/config${company ? `?empresa_id=${company}` : ""}`), retry: false });
   return <div className="grid">
     <button type="button" className="btn btn-outline" onClick={back}>Voltar aos alertas</button>
-    <label className="field">Escopo<select value={company} onChange={(event) => setCompany(event.target.value)}><option value="">Padrão da minha conta</option>
+    <label className="field">Escopo<select className="input" value={company} onChange={(event) => setCompany(event.target.value)}><option value="">Padrão da minha conta</option>
       {companies.data?.map((row) => <option value={row.id} key={row.id}>{row.name}</option>)}</select></label>
     <LoadNotice loading={config.isLoading || companies.isLoading} error={config.error || companies.error} />
     {config.data && <SettingsForm key={company} config={config.data} queryKey={key} />}
@@ -77,7 +77,7 @@ function SettingsForm({ config, queryKey }: { config: Config; queryKey: readonly
   return <form className="grid" onSubmit={submit}>
     <p className="muted">Origem da configuração: {config.origem === "empresa" ? "Empresa" : config.origem === "usuario" ? "Sua conta" : "Padrão do sistema"}.</p>
     <label><input type="checkbox" name="ativo" defaultChecked={config.ativo} /> Ativar alertas</label>
-    <label className="field">Antecedências em dias<input name="antecedencias" required defaultValue={config.antecedencias.join(", ")} /></label>
+    <label className="field">Antecedências em dias<input className="input" name="antecedencias" required defaultValue={config.antecedencias.join(", ")} /></label>
     <fieldset className="grid"><legend>Categorias</legend>{Object.entries(categories).map(([key, label]) => <label key={key}><input type="checkbox" name="categorias" value={key} defaultChecked={config.categorias.includes(key as keyof typeof categories)} /> {label}</label>)}</fieldset>
     <fieldset className="grid"><legend>Canais</legend>{Object.entries(channels).map(([key, label]) => <label key={key}><input type="checkbox" name="canais" value={key} defaultChecked={config.canais.includes(key as keyof typeof channels)} /> {label}</label>)}</fieldset>
     {validation && <p className="alert error" role="alert">{validation}</p>}
