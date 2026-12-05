@@ -375,7 +375,9 @@ def resolve(contract, documents, facts, links):
         if warning:
             mismatch_documents.append((document, warning))
             continue
-        if kind == "minuta" or formal in ("minuta", False):
+        if kind == "minuta" or formal in ("minuta", False) or (
+            kind == "contrato" and not _is_formal(document)
+        ):
             ignored_global.append(
                 {"document_id": _document_id(document), "reason": "minuta/proposta não formalizada"}
             )
