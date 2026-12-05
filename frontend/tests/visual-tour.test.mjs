@@ -51,6 +51,36 @@ reviewCase("sair da sessão cancela o tour mesmo durante uma troca de perfil", a
   assert.equal(loginCalls, 1);
 });
 
+reviewCase("sair só do tour sincroniza o perfil exibido com o login em andamento", async (page) => {
+  await page.request.post(origin + "/api/auth/login", { data: { email: "helena@klauz.demo", password: "klauz2026" } });
+  await page.goto(origin + "/inicio");
+  await expect(page.locator(".workspace-sidebar .user-pill")).toContainText("Helena");
+  let releaseLogin;
+  const held = new Promise((resolve) => { releaseLogin = resolve; });
+  let loginCalls = 0;
+  await page.route("**/api/auth/login", async (route) => {
+    loginCalls++;
+    await held;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Iniciar demonstração", exact: true }).click();
+  await page.getByRole("button", { name: "Restaurar e iniciar" }).click();
+  await expect.poll(() => loginCalls).toBe(1);
+  const refreshed = page.waitForResponse((response) => response.url() === origin + "/api/me" && response.ok());
+  try {
+    await page.locator(".tour-card").getByRole("button", { name: "Sair", exact: true }).click();
+    await expect(page.locator(".tour-card")).toHaveCount(0);
+    await expect.poll(() => page.evaluate((key) => sessionStorage.getItem(key), storageKey)).toBe(null);
+  } finally {
+    releaseLogin();
+  }
+  const user = await (await refreshed).json();
+  assert.equal(user.email, "admin@klauz.demo");
+  await expect(page.locator(".app-shell")).toHaveAttribute("data-session-user", String(user.id));
+  await expect(page.locator(".workspace-sidebar .user-pill")).toHaveText(user.name);
+  assert.equal(loginCalls, 1);
+});
+
 async function restoreStep(page, index, data) {
   await page.goto(origin + "/login");
   await page.evaluate(({ key, index, data }) => sessionStorage.setItem(key, JSON.stringify({

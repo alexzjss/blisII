@@ -73,8 +73,16 @@ export function useVisualTour(onLogin: (user: User) => void) {
     setConfirm(false);
     setState(null);
     persist(null);
-    // Let any in-flight cookie write finish before the workspace clears the cookie.
+    // Let any in-flight cookie write finish before the caller updates the session.
     await pendingLogin.current?.catch(() => undefined);
+  };
+  const exit = async () => {
+    await stop();
+    const user = await api<User>("/me").catch(() => undefined);
+    if (!user) return;
+    await cache.cancelQueries();
+    cache.removeQueries({ predicate: (entry) => entry.queryKey[0] !== "me" });
+    onLoginRef.current(user);
   };
   function start() {
     lifetime.current?.abort();
@@ -187,7 +195,7 @@ export function useVisualTour(onLogin: (user: User) => void) {
           {phase === "error" && <button className="btn btn-outline" onClick={() => retry((value) => value + 1)}>Tentar novamente</button>}
           <button className="btn btn-primary" disabled={phase === "loading"} onClick={() => move(1)}>{phase === "error" ? "Pular" : "Próximo"}</button>
         </>}
-        <button className="btn btn-quiet" onClick={stop}>Sair</button>
+        <button className="btn btn-quiet" onClick={exit}>Sair</button>
       </div>
     </Spotlight>}
   </>;
