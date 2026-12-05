@@ -176,6 +176,42 @@ def test_missing_clause_is_a_review_gap():
     assert all(category in result for category in CATEGORIES)
 
 
+def test_descriptive_facts_from_distinct_clauses_keep_all_evidence_without_conflict():
+    facts = base_facts()
+    facts[3] = fact(
+        "base", "rescisao",
+        {"resumo": "Rescisão imotivada mediante aviso", "aviso_dias": 30},
+        clause="Cláusula 5.1",
+    )
+    facts[4] = fact(
+        "base", "limitacao_responsabilidade",
+        {"resumo": "Limite financeiro", "limite": "R$ 100.000", "excecoes": []},
+        clause="Cláusula 9.1",
+    )
+    facts.extend([
+        fact(
+            "base", "rescisao",
+            {"resumo": "Rescisão por inadimplemento após notificação", "aviso_dias": None},
+            clause="Cláusula 5.2",
+        ),
+        fact(
+            "base", "limitacao_responsabilidade",
+            {"resumo": "Exceção por dolo", "limite": None, "excecoes": ["dolo"]},
+            clause="Cláusula 9.2",
+        ),
+    ])
+    result = resolve_all([doc("base", "contrato")], facts)
+
+    for category in ("rescisao", "limitacao_responsabilidade"):
+        rule = result[category]
+        assert rule.status == "aguardando_revisao"
+        assert {row["clause_ref"] for row in rule.evidence} == (
+            {"Cláusula 5.1", "Cláusula 5.2"}
+            if category == "rescisao"
+            else {"Cláusula 9.1", "Cláusula 9.2"}
+        )
+
+
 def test_business_day_notice_does_not_calculate():
     result = resolve_all([doc("base", "contrato")], base_facts("uteis"))
     rule = result["aviso_nao_renovacao"]

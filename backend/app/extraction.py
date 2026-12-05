@@ -4,6 +4,7 @@ import re
 import time
 import unicodedata
 from datetime import date
+from pathlib import Path
 
 from .models import AmendmentLink, Clause, DocumentExtraction, DocumentFact
 
@@ -12,6 +13,12 @@ PROMPT_VERSION = os.getenv("EXTRACT_PROMPT_VERSION", "v1")
 MODEL_ID = os.getenv(
     "BEDROCK_MODEL_ID", "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
 )
+_ROOTS = (Path(__file__).resolve().parents[2], Path(__file__).resolve().parents[1])
+_PROJECT_ROOT = next(
+    (root for root in _ROOTS if (root / "data" / "seed" / "dataset.json").exists()),
+    _ROOTS[0],
+)
+SEED_CACHE_DIR = _PROJECT_ROOT / "data" / "seed" / "extraction_cache"
 
 
 def normalize_text(value):
@@ -120,6 +127,18 @@ def _verify(quote, page_text):
     return bool(quote) and normalize_text(quote) in normalize_text(page_text)
 
 
+def _load_seed_fixture(sha256):
+    path = SEED_CACHE_DIR / f"{sha256}.json"
+    if not path.exists():
+        return None
+    fixture = json.loads(path.read_text(encoding="utf-8"))
+    if fixture.get("sha256") != sha256 or fixture.get("prompt_version") != PROMPT_VERSION:
+        return None
+    if not isinstance(fixture.get("raw_json"), dict):
+        raise ValueError(f"Cache de extração inválido: {path}")
+    return fixture
+
+
 def extract_and_save(db, document, page_texts):
     chunks = clause_chunks(page_texts)
     db.query(Clause).filter(Clause.document_id == document.id).delete()
@@ -140,8 +159,14 @@ def extract_and_save(db, document, page_texts):
         model_id = cached.model_id
         usage = {}
     else:
-        extracted, usage = _call_extractor(chunks)
-        model_id = MODEL_ID
+        fixture = _load_seed_fixture(document.sha256)
+        if fixture:
+            extracted = fixture["raw_json"]
+            model_id = fixture.get("model_id") or MODEL_ID
+            usage = {}
+        else:
+            extracted, usage = _call_extractor(chunks)
+            model_id = MODEL_ID
         db.add(DocumentExtraction(
             document_id=document.id,
             sha256=document.sha256,

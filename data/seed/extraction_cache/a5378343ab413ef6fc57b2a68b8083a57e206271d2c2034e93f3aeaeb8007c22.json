@@ -1,0 +1,35 @@
+{
+  "sha256": "a5378343ab413ef6fc57b2a68b8083a57e206271d2c2034e93f3aeaeb8007c22",
+  "prompt_version": "v1",
+  "model_id": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+  "raw_json": {
+    "documento": {
+      "tipo": "aditivo",
+      "formalizado": true,
+      "contrato_referenciado": "CT-AUR-005",
+      "numero_aditivo": 1,
+      "data_vigencia": "2026-08-01",
+      "clausulas_alteradas": [
+        "3.2"
+      ]
+    },
+    "fatos": [
+      {
+        "categoria": "aviso_nao_renovacao",
+        "valor": {
+          "dias": 45,
+          "unidade": "corridos",
+          "marco": "do término da vigência",
+          "remete_a": null
+        },
+        "trecho": "A parte que não desejar a renovação deverá notificar a outra, por escrito, com antecedência mínima de 45 (quarenta e cinco) dias corridos do término da vigência.",
+        "pagina": 1,
+        "clausula": "CLÁUSULA PRIMEIRA"
+      }
+    ],
+    "documentos_referenciados": [
+      "CT-AUR-005",
+      "Termo Aditivo nº 1"
+    ]
+  }
+}

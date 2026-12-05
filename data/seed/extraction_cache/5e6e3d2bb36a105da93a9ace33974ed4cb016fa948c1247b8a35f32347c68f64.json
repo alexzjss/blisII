@@ -1,0 +1,78 @@
+{
+  "sha256": "5e6e3d2bb36a105da93a9ace33974ed4cb016fa948c1247b8a35f32347c68f64",
+  "prompt_version": "v1",
+  "model_id": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+  "raw_json": {
+    "documento": {
+      "tipo": "contrato",
+      "formalizado": true
+    },
+    "fatos": [
+      {
+        "categoria": "vigencia",
+        "valor": {
+          "data_inicio": "2026-01-15",
+          "data_termino": "2027-01-14",
+          "prazo_meses": 12
+        },
+        "trecho": "Este contrato vigorará pelo prazo de 12 (doze) meses, com início em 15/01/2026 e término em 14/01/2027.",
+        "pagina": 1,
+        "clausula": "2.1."
+      },
+      {
+        "categoria": "renovacao",
+        "valor": {
+          "renovacao_automatica": false,
+          "periodo_renovacao_meses": null
+        },
+        "trecho": "Este contrato não será renovado automaticamente. Eventual prorrogação dependerá de termo aditivo assinado pelas partes antes do término da vigência.",
+        "pagina": 1,
+        "clausula": "3.1."
+      },
+      {
+        "categoria": "aviso_nao_renovacao",
+        "valor": {
+          "dias": null,
+          "unidade": null,
+          "marco": "não aplicável: contrato sem renovação automática",
+          "remete_a": null
+        },
+        "trecho": "Este contrato não será renovado automaticamente. Eventual prorrogação dependerá de termo aditivo assinado pelas partes antes do término da vigência.",
+        "pagina": 1,
+        "clausula": "3.1."
+      },
+      {
+        "categoria": "rescisao",
+        "valor": {
+          "resumo": "Rescisão sem justa causa mediante aviso prévio por escrito de 30 dias",
+          "aviso_dias": 30
+        },
+        "trecho": "Qualquer das partes poderá rescindir este contrato, sem justa causa, mediante aviso prévio por escrito de 30 (trinta) dias.",
+        "pagina": 1,
+        "clausula": "5.1."
+      },
+      {
+        "categoria": "rescisao",
+        "valor": {
+          "resumo": "Rescisão imediata por descumprimento não sanado em 15 dias após notificação",
+          "aviso_dias": null
+        },
+        "trecho": "O descumprimento de obrigação contratual não sanado em 15 (quinze) dias após notificação autoriza a rescisão imediata pela parte inocente, sem prejuízo de perdas e danos.",
+        "pagina": 1,
+        "clausula": "5.2."
+      },
+      {
+        "categoria": "limitacao_responsabilidade",
+        "valor": {
+          "resumo": "Responsabilidade limitada a 6 mensalidades",
+          "limite": "6 (seis) mensalidades",
+          "excecoes": "danos decorrentes de dolo, culpa grave ou violação de confidencialidade"
+        },
+        "trecho": "A responsabilidade total da CONTRATADA por perdas e danos decorrentes deste contrato fica limitada a o valor de 6 (seis) mensalidades.",
+        "pagina": 1,
+        "clausula": "6.1."
+      }
+    ],
+    "documentos_referenciados": []
+  }
+}

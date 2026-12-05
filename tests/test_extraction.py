@@ -1,4 +1,5 @@
 from datetime import date
+import json
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -18,7 +19,9 @@ from backend.app.models import (
 )
 
 
-def test_extraction_persists_pt_br_metadata_verifies_quotes_and_uses_cache(monkeypatch):
+def test_extraction_persists_pt_br_metadata_verifies_quotes_and_uses_cache(
+    monkeypatch, tmp_path
+):
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -96,6 +99,25 @@ def test_extraction_persists_pt_br_metadata_verifies_quotes_and_uses_cache(monke
         assert link.target_contract_code == "CT-AUR-001"
         assert link.amendment_number == 2
         assert link.categories_changed == ["aviso_nao_renovacao"]
+
+        session.query(DocumentExtraction).delete()
+        fixture = {
+            "sha256": document.sha256,
+            "prompt_version": extraction.PROMPT_VERSION,
+            "model_id": "fixture-sonnet",
+            "raw_json": extracted,
+        }
+        (tmp_path / f"{document.sha256}.json").write_text(
+            json.dumps(fixture, ensure_ascii=False), encoding="utf-8"
+        )
+        monkeypatch.setattr(extraction, "SEED_CACHE_DIR", tmp_path)
+        assert extraction.extract_and_save(session, document, [page]) == (
+            "fixture-sonnet", {}
+        )
+        session.flush()
+        assert session.query(DocumentExtraction).filter_by(sha256="a" * 64).one().model_id == (
+            "fixture-sonnet"
+        )
 
         extraction.extract_and_save(session, document, [page])
         assert len(calls) == 1

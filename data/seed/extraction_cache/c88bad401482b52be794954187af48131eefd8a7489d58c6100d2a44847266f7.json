@@ -1,0 +1,34 @@
+{
+  "sha256": "c88bad401482b52be794954187af48131eefd8a7489d58c6100d2a44847266f7",
+  "prompt_version": "v1",
+  "model_id": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+  "raw_json": {
+    "documento": {
+      "tipo": "minuta",
+      "formalizado": false,
+      "contrato_referenciado": "CT-AUR-007",
+      "numero_aditivo": null,
+      "data_vigencia": null,
+      "clausulas_alteradas": [
+        "3.2"
+      ]
+    },
+    "fatos": [
+      {
+        "categoria": "aviso_nao_renovacao",
+        "valor": {
+          "dias": 15,
+          "unidade": "corridos",
+          "marco": null,
+          "remete_a": null
+        },
+        "trecho": "reduzir o prazo de aviso de não renovação da Cláusula 3.2 para 15 (quinze) dias corridos",
+        "pagina": 1,
+        "clausula": "p.1"
+      }
+    ],
+    "documentos_referenciados": [
+      "CT-AUR-007"
+    ]
+  }
+}

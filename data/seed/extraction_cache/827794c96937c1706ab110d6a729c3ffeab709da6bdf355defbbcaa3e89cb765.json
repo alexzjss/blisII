@@ -1,0 +1,56 @@
+{
+  "sha256": "827794c96937c1706ab110d6a729c3ffeab709da6bdf355defbbcaa3e89cb765",
+  "prompt_version": "v1",
+  "model_id": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+  "raw_json": {
+    "documento": {
+      "tipo": "contrato",
+      "formalizado": true
+    },
+    "fatos": [
+      {
+        "categoria": "vigencia",
+        "valor": {
+          "data_inicio": "2026-09-01",
+          "data_termino": "2027-08-31",
+          "prazo_meses": 12
+        },
+        "trecho": "Este contrato vigorará pelo prazo de 12 (doze) meses, com início em 01/09/2026 e término em 31/08/2027.",
+        "pagina": 1,
+        "clausula": "2.1."
+      },
+      {
+        "categoria": "rescisao",
+        "valor": {
+          "resumo": "Rescisão sem justa causa mediante aviso prévio por escrito",
+          "aviso_dias": 30
+        },
+        "trecho": "Qualquer das partes poderá rescindir este contrato, sem justa causa, mediante aviso prévio por escrito de 30 (trinta) dias.",
+        "pagina": 1,
+        "clausula": "5.1."
+      },
+      {
+        "categoria": "rescisao",
+        "valor": {
+          "resumo": "Rescisão imediata por descumprimento não sanado após notificação",
+          "aviso_dias": 15
+        },
+        "trecho": "O descumprimento de obrigação contratual não sanado em 15 (quinze) dias após notificação autoriza a rescisão imediata pela parte inocente, sem prejuízo de perdas e danos.",
+        "pagina": 1,
+        "clausula": "5.2."
+      },
+      {
+        "categoria": "limitacao_responsabilidade",
+        "valor": {
+          "resumo": "Responsabilidade limitada a R$ 300.000,00",
+          "limite": "R$ 300.000,00 (trezentos mil reais)",
+          "excecoes": "danos decorrentes de dolo, culpa grave ou violação de confidencialidade"
+        },
+        "trecho": "A responsabilidade total da CONTRATADA por perdas e danos decorrentes deste contrato fica limitada a R$ 300.000,00 (trezentos mil reais).",
+        "pagina": 1,
+        "clausula": "6.1."
+      }
+    ],
+    "documentos_referenciados": []
+  }
+}

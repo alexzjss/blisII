@@ -15,6 +15,7 @@ CATEGORIES = (
     "rescisao",
     "limitacao_responsabilidade",
 )
+CONFLICT_SENSITIVE = {"vigencia", "renovacao", "aviso_nao_renovacao"}
 MISSING_CLAUSE = (
     "Cláusula não localizada nos documentos formalizados — ausência de cláusula "
     "localizada não significa inexistência da obrigação."
@@ -82,6 +83,28 @@ def _targets_other_contract(target, code):
 
 def _stable_value(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _conflict_value(category, value):
+    if category == "vigencia":
+        fields = ("data_inicio", "data_termino", "prazo_meses")
+        aliases = ("start_date", "end_date", "term_months")
+        return tuple(value.get(key, value.get(alias)) for key, alias in zip(fields, aliases))
+    if category == "renovacao":
+        return value.get("renovacao_automatica", value.get("auto_renewal"))
+    if category == "aviso_nao_renovacao":
+        return (
+            value.get("dias", value.get("notice_days")),
+            value.get("unidade", value.get("unit")),
+        )
+    return None
+
+
+def _has_conflict(category, facts):
+    if category not in CONFLICT_SENSITIVE:
+        return False
+    values = {_stable_value(_conflict_value(category, _value(fact))) for fact in facts}
+    return len(values) > 1
 
 
 def _notice_days(value):
@@ -214,11 +237,11 @@ def resolve(contract, documents, facts, links):
             if category not in CATEGORIES:
                 continue
             grouped_dates.setdefault(effective_date, {}).setdefault(category, set()).add(
-                _stable_value(_value(fact))
+                _stable_value(_conflict_value(category, _value(fact)))
             )
     for when, by_category in grouped_dates.items():
         for category, values in by_category.items():
-            if len(values) > 1:
+            if category in CONFLICT_SENSITIVE and len(values) > 1:
                 conflicts[category].append(
                     f"Conflito entre aditivos com vigência em {when.isoformat()}"
                 )
@@ -279,15 +302,15 @@ def resolve(contract, documents, facts, links):
                 if _get(fact, "category", _get(fact, "categoria")) == category
             ]
         if base_facts:
-            if len({_stable_value(_value(fact)) for fact in base_facts}) > 1:
+            if _has_conflict(category, base_facts):
                 conflicts[category].append("Conflito entre fatos do contrato-base.")
             base_facts.sort(key=lambda fact: (
                 int(_get(fact, "page", 1) or 1), str(_get(fact, "clause_ref", ""))
             ))
             fact = base_facts[-1]
-            chain.append(_evidence(base, fact))
+            chain.extend(_evidence(base, item) for item in base_facts)
             rule.value = _value(fact)
-            if not _get(fact, "quote_verified", False):
+            if any(not _get(item, "quote_verified", False) for item in base_facts):
                 rule.gap_reason = "Trecho citado não foi localizado no texto da página."
 
         applicable_facts = list(base_facts)
@@ -303,10 +326,12 @@ def resolve(contract, documents, facts, links):
                 int(_get(fact, "page", 1) or 1), str(_get(fact, "clause_ref", ""))
             ))
             fact = candidates[-1]
-            chain.append(_evidence(amendment, fact))
+            chain.extend(_evidence(amendment, item) for item in candidates)
             applicable_facts.extend(candidates)
             rule.value = _value(fact)
-            if not _get(fact, "quote_verified", False):
+            if _has_conflict(category, candidates):
+                conflicts[category].append("Conflito entre fatos do aditivo.")
+            if any(not _get(item, "quote_verified", False) for item in candidates):
                 rule.gap_reason = "Trecho citado não foi localizado no texto da página."
 
         relevant_references = set()

@@ -45,7 +45,7 @@ services:
     depends_on:
       - app
     environment:
-      DOMAIN: ${DOMAIN:?Defina DOMAIN para o perfil prod}
+      DOMAIN: ${DOMAIN:-localhost}
     ports:
       - "80:80"
       - "443:443"

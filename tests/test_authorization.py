@@ -95,6 +95,11 @@ def scoped_api():
         }],
     )
     db.add_all([finding_a, finding_b])
+    db.add(Finding(
+        contract_id=contract_b.id, run_id=run_b.id, category="rescisao",
+        value_json={"resumo": "Rescisão por inadimplemento"}, status="aguardando_revisao",
+        evidence_json=[],
+    ))
     db.flush()
     db.add_all([
         Publication(
@@ -109,6 +114,10 @@ def scoped_api():
         Publication(
             contract_id=contract_b.id, category="aviso_nao_renovacao", finding_id=finding_b.id,
             value_json={"dias": 30}, evidence_json=finding_b.evidence_json,
+            calculation_json={
+                "resultado": None,
+                "evidence_ids": [f"{doc_b_shared.id}:1:Cláusula 2"],
+            },
             status="publicado", published_by=lawyer.id,
         ),
     ])
@@ -154,9 +163,34 @@ def test_client_only_gets_published_data_and_cannot_view_internal_company_docs(s
     assert detail.status_code == 200
     body = detail.json()
     assert body["findings"] == []
+    assert body["rules"]["atualizacao_em_revisao"] is False
     assert all(document["visibility"] == "compartilhado" for document in body["documents"])
     assert [document["id"] for document in body["documents"]] == [ids["doc_b_shared"]]
+    assert body["publications"][0]["published_by_name"] == "Advogada"
     assert client.get(f"/api/documents/{ids['doc_b_internal']}/source").status_code == 404
+
+
+def test_logout_does_not_require_a_response_query_parameter(scoped_api):
+    client, _, _, _ = scoped_api
+    response = client.post("/api/auth/logout")
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
+def test_contract_history_includes_reviewer_and_publisher_names(scoped_api):
+    client, _, ids, _ = scoped_api
+    client.post("/api/auth/login", json={
+        "email": "advogado@example.test", "password": "senha"
+    })
+    review = client.post(f"/api/findings/{ids['finding_a']}/review", json={
+        "decision": "confirmar", "justification": "Revisão da evidência."
+    })
+    assert review.status_code == 200
+    detail = client.get(f"/api/contracts/{ids['contract_a']}").json()
+    assert detail["publications"][0]["published_by_name"] == "Advogada"
+    history = client.get(f"/api/contracts/{ids['contract_a']}/history").json()
+    review_event = next(row for row in history if row["action"] == "confirmar")
+    assert review_event["reviewer_name"] == "Advogada"
 
 
 def test_agent_tools_are_scoped_to_jwt_company(scoped_api):
@@ -178,6 +212,18 @@ def test_admin_login_can_access_all_companies(scoped_api):
     assert response.status_code == 200
     companies = client.get("/api/companies")
     assert {row["id"] for row in companies.json()} == {ids["company_a"], ids["company_b"]}
+    admin_row = client.get(
+        f"/api/companies/{ids['company_a']}/contracts"
+    ).json()[0]
+    assert admin_row["rules"]["aviso_nao_renovacao"]["status"] == "aguardando_revisao"
+
+    client.post("/api/auth/login", json={
+        "email": "advogado@example.test", "password": "senha"
+    })
+    lawyer_row = client.get(
+        f"/api/companies/{ids['company_a']}/contracts"
+    ).json()[0]
+    assert admin_row["rules"] == lawyer_row["rules"]
 
 
 def test_agent_api_uses_authenticated_company_scope(scoped_api, monkeypatch):
@@ -199,8 +245,39 @@ def test_agent_api_uses_authenticated_company_scope(scoped_api, monkeypatch):
                         }
                     }],
                 }
+            elif self.calls == 2:
+                tool_result = kwargs["messages"][-1]["content"][0]["toolResult"]["content"][0]["json"]
+                assert isinstance(tool_result, dict)
+                row = tool_result["resultado"][0]
+                assert row["code"] == "CT-HOR-001"
+                message = {
+                    "role": "assistant",
+                    "content": [{
+                        "toolUse": {
+                            "name": "consultar_regra",
+                            "toolUseId": "tool-2",
+                            "input": {
+                                "contrato": "CT-HOR-001",
+                                "categoria": "aviso_nao_renovacao",
+                            },
+                        }
+                    }],
+                }
             else:
-                message = {"role": "assistant", "content": [{"text": "Carteira consultada."}]}
+                tool_result = kwargs["messages"][-1]["content"][0]["toolResult"]["content"][0]["json"]
+                assert isinstance(tool_result, dict)
+                result = tool_result["resultado"]
+                evidence = result["evidence"][0]
+                calculation_id = result["calculation"]["evidence_ids"][0]
+                message = {
+                    "role": "assistant",
+                    "content": [{
+                        "text": (
+                            f"Aviso de 30 dias [[fonte:{evidence['id']}]] "
+                            f"[[fonte:{calculation_id}]] [[fonte:nao-retornada]]"
+                        )
+                    }],
+                }
             return {"output": {"message": message}}
 
     fake = FakeBedrock()
@@ -210,4 +287,58 @@ def test_agent_api_uses_authenticated_company_scope(scoped_api, monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert body["trace"][0]["result"][0]["code"] == "CT-HOR-001"
+    citation_ids = [item["id"] for item in body["citations"]]
+    assert citation_ids == [
+        body["trace"][1]["result"]["evidence"][0]["id"],
+        body["trace"][1]["result"]["calculation"]["evidence_ids"][0],
+    ]
     assert "CT-AUR-001" not in str(body)
+
+
+def test_agent_returns_no_foreign_contract_data(scoped_api, monkeypatch):
+    import boto3
+
+    class FakeBedrock:
+        calls = 0
+
+        def converse(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                message = {
+                    "role": "assistant",
+                    "content": [{
+                        "toolUse": {
+                            "name": "consultar_regra",
+                            "toolUseId": "tool-1",
+                            "input": {
+                                "contrato": "CT-AUR-001",
+                                "categoria": "aviso_nao_renovacao",
+                            },
+                        }
+                    }],
+                }
+            else:
+                tool_result = kwargs["messages"][-1]["content"][0]["toolResult"]["content"][0]["json"]
+                assert tool_result == {
+                    "resultado": {
+                        "aviso": "Contrato não encontrado no contexto autorizado."
+                    }
+                }
+                message = {
+                    "role": "assistant",
+                    "content": [{"text": "Não encontrei esse contrato no contexto autorizado."}],
+                }
+            return {"output": {"message": message}}
+
+    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: FakeBedrock())
+    client, _, _, _ = scoped_api
+    response = client.post("/api/agent/ask", json={
+        "question": "Qual o prazo do CT-AUR-001?"
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["answer"] == "Não encontrei esse contrato no contexto autorizado."
+    assert body["trace"][0]["result"] == {
+        "aviso": "Contrato não encontrado no contexto autorizado."
+    }
+    assert "dias" not in str(body)

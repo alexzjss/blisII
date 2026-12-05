@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import time
 
 from fastapi import HTTPException
@@ -70,6 +71,7 @@ def execute_tool(db: Session, user, name, args):
                     "valor": current.value_json if current else None,
                     "preliminar": bool(not client and current and isinstance(current, Finding)),
                     "atualizacao_em_revisao": bool(pending),
+                    "evidence": current.evidence_json if current else [],
                 }
             rows.append({"code": contract.code, "supplier": supplier.name if supplier else None,
                          "title": contract.title, "categorias": values})
@@ -135,6 +137,25 @@ def execute_tool(db: Session, user, name, args):
     raise HTTPException(status_code=400, detail="Ferramenta desconhecida.")
 
 
+def _citation_index(value, index):
+    if isinstance(value, dict):
+        evidence = value.get("evidence")
+        if isinstance(evidence, list):
+            for item in evidence:
+                if isinstance(item, dict) and item.get("id"):
+                    index.setdefault(item["id"], item)
+        calculation = value.get("calculation")
+        if isinstance(calculation, dict):
+            for evidence_id in calculation.get("evidence_ids", []) or []:
+                index.setdefault(evidence_id, {"id": evidence_id})
+        for key, child in value.items():
+            if key != "evidence":
+                _citation_index(child, index)
+    elif isinstance(value, list):
+        for child in value:
+            _citation_index(child, index)
+
+
 def ask_agent(db: Session, user, question, contract_id=None):
     started = time.monotonic()
     tool_calls = []
@@ -173,19 +194,28 @@ def ask_agent(db: Session, user, question, contract_id=None):
                 if not use:
                     continue
                 args = use.get("input", {})
-                result = execute_tool(db, user, use["name"], args)
+                try:
+                    result = execute_tool(db, user, use["name"], args)
+                except HTTPException as exc:
+                    if exc.status_code != 404:
+                        raise
+                    result = {"aviso": "Contrato não encontrado no contexto autorizado."}
                 call = {"name": use["name"], "args": args, "result": result}
                 tool_calls.append(call)
                 tool_results.append({"toolResult": {
                     "toolUseId": use["toolUseId"],
-                    "content": [{"json": result}],
+                    "content": [{"json": {"resultado": result}}],
                 }})
             if not tool_results:
                 answer = "".join(block.get("text", "") for block in assistant.get("content", []))
-                citations = []
+                citation_index = {}
                 for call in tool_calls:
-                    evidence = call.get("result", {}).get("evidence", [])
-                    citations.extend(item for item in evidence if f"[[fonte:{item['id']}]]" in answer)
+                    _citation_index(call.get("result"), citation_index)
+                citations = []
+                for evidence_id in re.findall(r"\[\[fonte:([^\]]+)\]\]", answer):
+                    item = citation_index.get(evidence_id)
+                    if item and evidence_id not in {row["id"] for row in citations}:
+                        citations.append(item)
                 return _persist_trace(db, user, contract_id, question, answer, tool_calls, model_id,
                                       time.monotonic() - started, citations)
             messages.append({"role": "user", "content": tool_results})

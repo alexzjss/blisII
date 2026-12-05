@@ -97,6 +97,19 @@ def create_app(start_worker=True, initialize_db=True):
             Finding.status.in_(["aguardando_revisao", "revisao_necessaria"]),
         ).all()
 
+    def publication_payload(db, publication):
+        publisher = db.query(User).filter_by(id=publication.published_by).first()
+        return {
+            "id": publication.id,
+            "category": publication.category,
+            "value": publication.value_json,
+            "status": publication.status,
+            "evidence": publication.evidence_json,
+            "calculation": publication.calculation_json,
+            "published_at": publication.published_at.isoformat() if publication.published_at else None,
+            "published_by_name": publisher.name if publisher else None,
+        }
+
     def portfolio_row(db, contract, user):
         supplier = db.query(Supplier).filter_by(id=contract.supplier_id).first()
         publications = current_publications(db, contract.id)
@@ -113,7 +126,7 @@ def create_app(start_worker=True, initialize_db=True):
                          "limitacao_responsabilidade"):
             publication = publications.get(category)
             finding = latest_findings.get(category)
-            selected = finding if user.role == "advogado" and finding else publication
+            selected = finding if user.role in ("advogado", "admin") and finding else publication
             value = selected.value_json if selected else None
             status = selected.status if selected else "sem_publicacao"
             evidence = selected.evidence_json if selected else []
@@ -126,8 +139,9 @@ def create_app(start_worker=True, initialize_db=True):
                 "calculation": getattr(selected, "calculation_json", None),
             }
         pending = any(
-            finding.status in ("aguardando_revisao", "revisao_necessaria")
-            for finding in latest_findings.values()
+            category in ("renovacao", "aviso_nao_renovacao")
+            and finding.status in ("aguardando_revisao", "revisao_necessaria")
+            for category, finding in latest_findings.items()
         )
         rules["atualizacao_em_revisao"] = pending
         rules["alterado"] = any(
@@ -177,7 +191,7 @@ def create_app(start_worker=True, initialize_db=True):
                 "company_id": user.company_id}
 
     @api.post("/api/auth/logout")
-    def logout(response):
+    def logout(response: Response):
         response.delete_cookie("klauz_session")
         return {"ok": True}
 
@@ -212,11 +226,7 @@ def create_app(start_worker=True, initialize_db=True):
             cited = {str(e.get("document_id")) for p in current_and_history for e in p.evidence_json or []}
             documents = [d for d in documents if d.visibility == "compartilhado" and str(d.id) in cited]
             findings = []
-            publications = [{
-                "id": p.id, "category": p.category, "value": p.value_json, "status": p.status,
-                "evidence": p.evidence_json, "calculation": p.calculation_json,
-                "published_at": p.published_at.isoformat() if p.published_at else None,
-            } for p in current_and_history]
+            publications = [publication_payload(db, p) for p in current_and_history]
         else:
             runs = db.query(AnalysisRun).filter_by(contract_id=contract_id).order_by(
                 AnalysisRun.seq.desc()
@@ -227,11 +237,11 @@ def create_app(start_worker=True, initialize_db=True):
                 "gap_reason": f.gap_reason, "evidence": f.evidence_json, "ignored": f.ignored_json,
                 "run_id": f.run_id,
             } for f in db.query(Finding).filter(Finding.run_id.in_(run_ids)).order_by(Finding.id.desc()).all()] if run_ids else []
-            publications = [{
-                "id": p.id, "category": p.category, "value": p.value_json, "status": p.status,
-                "evidence": p.evidence_json, "calculation": p.calculation_json,
-                "published_at": p.published_at.isoformat() if p.published_at else None,
-            } for p in db.query(Publication).filter_by(contract_id=contract_id).order_by(Publication.published_at.desc()).all()]
+            publications = [
+                publication_payload(db, publication)
+                for publication in db.query(Publication).filter_by(contract_id=contract_id)
+                .order_by(Publication.published_at.desc()).all()
+            ]
         return {
             **row,
             "documents": [{
@@ -533,6 +543,7 @@ def create_app(start_worker=True, initialize_db=True):
             return [{
                 "id": publication.id, "entity": "publication", "action": publication.status,
                 "data": {"category": publication.category, "value": publication.value_json},
+                "published_by_name": publication_payload(db, publication)["published_by_name"],
                 "created_at": publication.published_at.isoformat() if publication.published_at else None,
             } for publication in publications]
         events = [
@@ -540,9 +551,18 @@ def create_app(start_worker=True, initialize_db=True):
             if (event.entity == "contract" and event.entity_id == contract_id)
             or (event.data_json or {}).get("contract_id") == contract_id
         ]
-        return [{"id": e.id, "entity": e.entity, "action": e.action,
-                 "data": e.data_json, "created_at": e.created_at.isoformat() if e.created_at else None}
-                for e in events]
+        history = []
+        for event in events:
+            row = {
+                "id": event.id, "entity": event.entity, "action": event.action,
+                "data": event.data_json,
+                "created_at": event.created_at.isoformat() if event.created_at else None,
+            }
+            if event.action in ("confirmar", "corrigir", "manter_pendente"):
+                reviewer = db.query(User).filter_by(id=event.actor_id).first()
+                row["reviewer_name"] = reviewer.name if reviewer else None
+            history.append(row)
+        return history
 
     @api.post("/api/admin/reset-demo")
     def reset_demo(db: Session = Depends(get_db), user: User = Depends(require_role("admin"))):
