@@ -537,10 +537,12 @@ def create_app(start_worker=True, initialize_db=True):
 
     @api.post("/api/admin/reset-demo")
     def reset_demo(db: Session = Depends(get_db), user: User = Depends(require_role("admin"))):
-        try:
-            from .seed import reset_demo as reset
+        from .seed import SeedCompanyConflict, reset_demo as reset
 
+        try:
             return reset(db)
+        except SeedCompanyConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
         except FileNotFoundError as exc:
             raise HTTPException(status_code=503, detail=str(exc))
         except RuntimeError as exc:

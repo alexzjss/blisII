@@ -39,6 +39,10 @@ DATASET_PATH = ROOT / "data" / "seed" / "dataset.json"
 SEED_JUSTIFICATION = "Revisão inicial da carteira"
 
 
+class SeedCompanyConflict(RuntimeError):
+    pass
+
+
 def _iso(value):
     return date.fromisoformat(value) if value else None
 
@@ -74,10 +78,11 @@ def reset_demo(db=None):
         known_seed_ids = set(seed_company_ids.values())
         company_ids = {}
         for entry in dataset["companies"]:
-            row = db.query(Company).filter_by(cnpj=entry["cnpj"]).first()
-            if row is None or row.id in known_seed_ids:
-                seed_id = seed_company_ids.get(entry["key"])
-                row = db.get(Company, seed_id) if seed_id is not None else row
+            seed_id = seed_company_ids.get(entry["key"])
+            owner = db.query(Company).filter_by(cnpj=entry["cnpj"]).first()
+            if seed_id is not None and owner is not None and owner.id not in known_seed_ids:
+                raise SeedCompanyConflict(f"O CNPJ de demonstração {entry['cnpj']} pertence a outra empresa.")
+            row = db.get(Company, seed_id) if seed_id is not None else owner
             if row is not None and row.cnpj != entry["cnpj"]:
                 row.cnpj = uuid4().hex
             company_ids[entry["key"]] = row

@@ -152,6 +152,13 @@ def test_company_assignment_and_seed_reset(seeded_api):
             assert db.query(Contract).filter_by(company_id=aurora).count() == row["contratos"]
             assert {ev.action for ev in db.query(AuditEvent)} >= {"empresa_criada", "empresa_alterada", "atribuicao_alterada"}
 
+        claimant = admin.post("/api/admin/empresas", json={"nome": "Outra Empresa Demo", "cnpj": "00.000.001/0001-91"})
+        assert claimant.status_code == 201
+        assert admin.post("/api/admin/reset-demo").status_code == 409
+        current = {item["id"]: item for item in admin.get("/api/admin/empresas").json()}
+        assert current[claimant.json()["id"]] == claimant.json()
+        assert current[aurora]["cnpj"] == "44"
+        assert admin.patch(f"/api/admin/empresas/{claimant.json()['id']}", json={"cnpj": "55"}).status_code == 200
         assert admin.post("/api/admin/reset-demo").status_code == 200
         assert login(client, "compras@aurora.demo").status_code == 200
         assert login(lawyer, "helena@klauz.demo").status_code == 200
