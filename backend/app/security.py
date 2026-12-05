@@ -11,6 +11,7 @@ from .models import Company, Document, LawyerAssignment, User
 
 JWT_SECRET = os.getenv("JWT_SECRET", "dev-only-change-me")
 JWT_ALGORITHM = "HS256"
+MCP_TOKEN_TTL_HOURS = 8
 
 
 def hash_password(password):
@@ -33,6 +34,34 @@ def create_token(user):
     )
 
 
+def create_mcp_token(user):
+    now = datetime.now(timezone.utc)
+    return jwt.encode(
+        {
+            "sub": str(user.id),
+            "role": user.role,
+            "scope": "mcp",
+            "iat": now,
+            "exp": now + timedelta(hours=MCP_TOKEN_TTL_HOURS),
+        },
+        JWT_SECRET,
+        algorithm=JWT_ALGORITHM,
+    )
+
+
+def decode_mcp_token(token: str, db: Session):
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        if payload.get("scope") != "mcp":
+            return None
+        user_id = int(payload["sub"])
+    except (jwt.PyJWTError, ValueError, KeyError):
+        return None
+    return db.query(User).filter_by(id=user_id).first()
+
+
 def get_current_user(request: Request, db: Session = Depends(get_db)):
     authorization = request.headers.get("Authorization", "")
     token = authorization.removeprefix("Bearer ").strip() if authorization.startswith("Bearer ") else None
@@ -41,6 +70,8 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="Autenticação necessária.")
     try:
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        if payload.get("scope") == "mcp":
+            raise HTTPException(status_code=401, detail="Token MCP não permitido nesta rota.")
         user_id = int(payload["sub"])
     except (jwt.PyJWTError, ValueError, KeyError):
         raise HTTPException(status_code=401, detail="Sessão inválida ou expirada.")

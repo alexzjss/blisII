@@ -756,6 +756,8 @@ def contract_comparacao(
 def _map_audit_tipo(entity: str, action: str) -> str:
     if action in ("etapa", "negociacao", "negociacao_removida"):
         return "negociacao" if action.startswith("negociacao") else "etapa"
+    if entity == "mcp" or action == "mcp":
+        return "mcp"
     if action == "documento_removido":
         return action
     if action == "alerta_simulado":
@@ -811,6 +813,10 @@ def _audit_resumo(ev: AuditEvent, tipo: str, pub_by_id: dict[int, Publication]) 
             if data.get("status") == "concluido":
                 return f"Processou documento #{ev.entity_id} · {data.get('facts', 0)} fato(s)"
         return f"Processamento ({ev.action})"
+    if tipo == "mcp":
+        tool = data.get("tool", "")
+        contrato = data.get("contrato") or data.get("contract_code")
+        return f"Consulta MCP ({tool} — {contrato})" if contrato else f"Consulta MCP ({tool})"
     return f"{ev.entity}: {ev.action}"
 
 

@@ -1,5 +1,6 @@
 import io
 import os
+from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 from urllib.parse import quote
@@ -9,7 +10,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
-from . import agent, routes_painel, routes_recursos
+from . import agent, mcp_server, routes_ics_busca, routes_painel, routes_recursos
 from .db import create_tables, get_db
 from .document_upload import enqueue_upload
 from .extraction import quote_range
@@ -60,22 +61,25 @@ def _notice_calculation_inputs(value):
 
 
 def create_app(start_worker=True, initialize_db=True):
-    api = FastAPI(title="Klauz", version="0.1.0")
+    mcp_holder = {}
 
-    @api.on_event("startup")
-    def startup():
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
         if initialize_db:
             create_tables()
         if start_worker and os.getenv("DISABLE_WORKER") != "1":
             from .worker import start_worker as run_worker
 
             run_worker()
+        try:
+            async with mcp_holder["mcp"].session_manager.run():
+                yield
+        finally:
+            from .worker import stop_worker
 
-    @api.on_event("shutdown")
-    def shutdown():
-        from .worker import stop_worker
+            stop_worker()
 
-        stop_worker()
+    api = FastAPI(title="Klauz", version="0.1.0", lifespan=lifespan)
 
     def get_document(db, user, document_id, source=False):
         document = db.query(Document).join(Contract).filter(
@@ -538,10 +542,13 @@ def create_app(start_worker=True, initialize_db=True):
 
     api.include_router(__import__(f"{__package__}.routes_avaliacao", fromlist=["router"]).router)
     api.include_router(contratos_router(contract_detail))
+    api.include_router(routes_ics_busca.router)
+    api.include_router(mcp_server.router)
+    mcp_holder["mcp"] = mcp_server.mount_mcp_server(api)
 
     @api.get("/{full_path:path}")
     def frontend_app(full_path: str):
-        if full_path == "api" or full_path.startswith("api/"):
+        if full_path in ("api", "mcp") or full_path.startswith(("api/", "mcp/")):
             raise HTTPException(status_code=404, detail="Recurso não encontrado.")
         static_dir = Path(__file__).resolve().parents[1] / "static"
         candidate = (static_dir / full_path).resolve()
