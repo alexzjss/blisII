@@ -8,6 +8,7 @@ import ContractCalendar from "./ContractCalendar";
 import { stageLabels } from "./ContractTimeline";
 import { useDeadlines } from "./DeadlinePage";
 import { useWorkspacePortfolio } from "./PortfolioData";
+import { useQuestions } from "./QuestionsPage";
 
 const number = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 const metric = (value: number | null, suffix = "") => value == null ? "—" : number.format(value) + suffix;
@@ -61,12 +62,13 @@ function CompanyCard({ company }: { company: CompanyOverview }) {
   </Link>;
 }
 
-function PendingRow({ item }: { item: PendingItem }) {
+function PendingRow({ item, questionId }: { item: PendingItem; questionId?: number }) {
   const { icon: Icon, label, tone } = pendingTypes[item.tipo];
   const contractLink = item.contrato_id == null ? undefined : `/contratos/${item.contrato_id}`;
-  const href = item.tipo === "revisao" && contractLink ? contractLink + "?tab=achados"
+  const href = item.tipo === "duvida" ? questionId ? `/duvidas?id=${questionId}` : "/duvidas"
+    : item.tipo === "revisao" && contractLink ? contractLink + "?tab=achados"
     : item.tipo === "alerta_seguranca" && contractLink ? contractLink + "?tab=documentos"
-    : item.link && /^\/(?![\/\\])/.test(item.link) ? item.link : contractLink ?? (item.tipo === "duvida" ? "/duvidas" : undefined);
+    : item.link && /^\/(?![\/\\])/.test(item.link) ? item.link : contractLink;
   return <li>
     <span className={`badge badge-${tone}`}><Icon size={14} /> {label}</span>
     <div>{href ? <Link to={href}>{item.resumo} <ArrowRight size={13} /></Link> : <strong>{item.resumo}</strong>}
@@ -91,6 +93,14 @@ export default function OverviewPage({ user }: { user: User }) {
   const portfolio = useWorkspacePortfolio(user);
   const deadlines = useDeadlines(user);
   const data = panel.data;
+  const officeQuestions = useQuestions(user, Boolean(data?.pendencias.some((item) => item.tipo === "duvida")));
+  function findQuestion(item: PendingItem) {
+    if (item.tipo !== "duvida") return undefined;
+    const matches = officeQuestions.data?.filter((question) => question.status === "aberta" &&
+      question.contract_id === item.contrato_id && question.company === item.empresa && question.text.slice(0, 240) === item.resumo &&
+      (question.criada_em ?? null) === item.criado_em);
+    return matches?.length === 1 ? matches[0].id : undefined;
+  }
   const rows = portfolio.data?.rows || [];
   const revisions = data?.empresas.reduce((sum, company) => sum + company.revisoes_pendentes, 0);
   const questions = data?.empresas.reduce((sum, company) => sum + company.duvidas_abertas, 0);
@@ -149,7 +159,7 @@ export default function OverviewPage({ user }: { user: User }) {
       </section>
       <div className="grid overview-work">
         <section className="card panel"><h2>Pendências</h2>
-          {data.pendencias.length ? <ul className="overview-list">{data.pendencias.map((item, i) => <PendingRow key={`${item.tipo}:${item.contrato_id}:${i}`} item={item} />)}</ul>
+          {data.pendencias.length ? <ul className="overview-list">{data.pendencias.map((item, i) => <PendingRow key={`${item.tipo}:${item.contrato_id}:${i}`} item={item} questionId={findQuestion(item)} />)}</ul>
             : <p className="extension-empty">Nenhuma pendência no momento.</p>}
         </section>
         <section className="card panel"><div className="extension-section-head"><h2>Atividade recente</h2><Link to="/auditoria" className="overview-company-link">Abrir auditoria <ArrowRight size={14} /></Link></div>
