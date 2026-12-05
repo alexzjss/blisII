@@ -575,6 +575,7 @@ def create_app(start_worker=True, initialize_db=True):
         except RuntimeError as exc:
             raise HTTPException(status_code=502, detail=str(exc))
 
+    api.include_router(__import__(f"{__package__}.routes_avaliacao", fromlist=["router"]).router)
     @api.get("/{full_path:path}")
     def frontend_app(full_path: str):
         if full_path == "api" or full_path.startswith("api/"):
