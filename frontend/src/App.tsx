@@ -3,10 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle, ArrowLeft, ArrowRight, Building2, CalendarClock, Check, CheckCircle2,
   ChevronRight, CircleHelp, Clock3, Download, ExternalLink, FileCheck2, FileText, LoaderCircle, ScanLine,
-  LogOut, MessageSquareText, Send, ShieldCheck, Sparkles, UploadCloud,
+  LogOut, MessageSquareText, RotateCcw, Scale, Send, ShieldCheck, Sparkles, UploadCloud,
 } from "lucide-react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, categoryNames, moneyDate } from "./api";
+import DecisionPipeline from "./DecisionPipeline";
 
 type User = { id: number; email: string; name: string; role: "advogado" | "cliente" | "admin"; company_id: number | null };
 type Evidence = { id: string; document_id: number; document_title: string; document_kind?: string; page: number; clause_ref: string; quote: string; quote_verified: boolean };
@@ -77,6 +78,7 @@ function App() {
         <Routes>
           <Route path="/clientes" element={session.data.role === "advogado" ? <CompaniesPage /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/clientes/:id" element={session.data.role === "advogado" ? <CompanyPage /> : <Navigate to={landing(session.data)} replace />} />
+          <Route path="/como-decide" element={session.data.role === "advogado" ? <DecisionPipeline /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/portal" element={session.data.role === "cliente" ? <PortalPage user={session.data} /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/admin" element={session.data.role === "admin" ? <AdminPage /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/contratos/:id" element={<ContractPage user={session.data} />} />
@@ -102,6 +104,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => void }) {
             <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/clientes">Carteira</NavLink>
             <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/duvidas">Dúvidas</NavLink>
             <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/chat">Assistente IA</NavLink>
+            <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/como-decide">Como o Klauz decide</NavLink>
           </>
         ) : user.role === "admin" ? (
           <NavLink className={({ isActive }) => cx("nav-link", isActive && "active")} to="/admin">Administração</NavLink>
@@ -135,11 +138,18 @@ function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
     onError: (err: Error) => setError(err.message),
   });
   const demoUsers = [
-    { label: "Advogada — Helena Prado", email: "helena@klauz.demo" },
-    { label: "Cliente — Aurora Varejo", email: "compras@aurora.demo" },
-    { label: "Cliente — Construtora Horizonte", email: "juridico@horizonte.demo" },
-    { label: "Administração", email: "admin@klauz.demo" },
+    { label: "Advogada Helena", detail: "Carteira e revisão", email: "helena@klauz.demo", icon: Scale },
+    { label: "Compras Aurora", detail: "Portal do cliente", email: "compras@aurora.demo", icon: Building2 },
+    { label: "Jurídico Horizonte", detail: "Portal do cliente", email: "juridico@horizonte.demo", icon: FileCheck2 },
+    { label: "Admin", detail: "Reiniciar demonstração", email: "admin@klauz.demo", icon: ShieldCheck },
   ];
+  function enterDemo(demoEmail: string) {
+    const demoPassword = "klauz2026";
+    setEmail(demoEmail);
+    setPassword(demoPassword);
+    setError("");
+    login.mutate({ email: demoEmail, password: demoPassword });
+  }
   function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
@@ -150,28 +160,37 @@ function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
       <section className="login-brand-side">
         <Link to="/login" className="brand"><span className="brand-mark">K</span> Klauz</Link>
         <div className="login-message">
-          <span className="eyebrow">Contexto jurídico confiável</span>
-          <h1>Contratos claros. Decisões rastreáveis.</h1>
-          <p>Uma ponte entre escritórios e empresas: regras revisadas por pessoas, respostas com fontes e contexto sempre visível.</p>
+          <span className="eyebrow">Escritório e empresas · contexto jurídico</span>
+          <h1>Respostas com fonte.</h1>
+          <p>O Klauz transforma contratos em regras revisadas pelo escritório, prontas para consulta pela empresa.</p>
+          <ol className="login-flow" aria-label="Do documento à resposta">
+            <li><FileText size={17} /> Contrato</li>
+            <li><ShieldCheck size={17} /> Regra revisada</li>
+            <li><MessageSquareText size={17} /> Resposta verificável</li>
+          </ol>
         </div>
         <div className="login-side-note">Ambiente de demonstração • Dados sintéticos</div>
       </section>
       <section className="login-form-side">
         <form className="card login-card" onSubmit={submit}>
-          <span className="eyebrow">Acesso seguro</span>
+          <span className="eyebrow">Acesso ao Klauz</span>
           <h2>Entre na sua conta</h2>
-          <p className="subtitle">Use seu e-mail e senha para continuar.</p>
+          <p className="subtitle">Abra um perfil da demonstração ou entre com suas credenciais.</p>
           {error && <div className="alert error" role="alert">{error}</div>}
+          <section className="demo-logins" aria-labelledby="demo-profile-title">
+            <h3 id="demo-profile-title">Perfis de demonstração</h3>
+            <div className="demo-profile-grid">
+              {demoUsers.map(({ icon: Icon, ...demo }) => <button key={demo.email} type="button" className="demo-login" disabled={login.isPending} onClick={() => enterDemo(demo.email)}>
+                <Icon size={17} aria-hidden="true" />
+                <span><strong>{demo.label}</strong><small>{demo.detail}</small></span>
+                <ChevronRight className="demo-chevron" size={14} aria-hidden="true" />
+              </button>)}
+            </div>
+          </section>
           <div className="login-fields">
             <div className="field"><label htmlFor="email">E-mail</label><input id="email" className="input" type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
             <div className="field"><label htmlFor="password">Senha</label><input id="password" className="input" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></div>
             <button className="btn btn-primary" type="submit" disabled={login.isPending}>{login.isPending ? "Entrando..." : "Entrar"} <ArrowRight size={16} /></button>
-          </div>
-          <div className="demo-logins">
-            <p>ENTRAR COMO — demonstração</p>
-            {demoUsers.map((demo) => <button key={demo.email} type="button" className="demo-login" disabled={login.isPending} onClick={() => { setEmail(demo.email); setPassword("klauz2026"); setError(""); login.mutate({ email: demo.email, password: "klauz2026" }); }}>
-              {demo.label}<ChevronRight size={14} style={{ float: "right" }} />
-            </button>)}
           </div>
         </form>
       </section>
@@ -180,20 +199,45 @@ function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
 }
 
 function AdminPage() {
+  const confirmation = useRef<HTMLDialogElement>(null);
+  const [toastVisible, setToastVisible] = useState(false);
   const reset = useMutation({
-    mutationFn: () => api("/admin/reset-demo", { method: "POST" }),
+    mutationFn: async () => {
+      const started = performance.now();
+      const summary = await api<{ contracts: number; documents: number; publications: number }>("/admin/reset-demo", { method: "POST" });
+      const elapsed = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format((performance.now() - started) / 1000);
+      return { summary, elapsed };
+    },
+    onSuccess: () => setToastVisible(true),
   });
   return <div className="page narrow-page">
-    <div className="page-intro"><div><span className="eyebrow">Ambiente de demonstração</span><h1>Administração</h1><p className="subtitle">Recrie a carteira sintética, extraia os documentos iniciais e publique as regras revisáveis.</p></div></div>
+    <div className="page-intro"><div><span className="eyebrow">Ambiente de demonstração</span><h1>Administração</h1><p className="subtitle">Prepare a carteira inicial antes da próxima apresentação.</p></div></div>
     <section className="card admin-reset-card">
-      <div className="section-heading"><div><span className="eyebrow">Dados da demonstração</span><h2>Reiniciar carteira</h2></div><ShieldCheck size={22} color="#176b54" /></div>
-      <p>Esta ação remove alterações feitas na demonstração e processa novamente os documentos iniciais. A extração usa o modelo configurado no servidor.</p>
-      {reset.error && <div className="alert error" role="alert">{(reset.error as Error).message}</div>}
-      {reset.data && <pre className="admin-result">{JSON.stringify(reset.data, null, 2)}</pre>}
-      <button className="btn btn-primary" disabled={reset.isPending} onClick={() => {
-        if (window.confirm("Reiniciar a carteira de demonstração e descartar as alterações?")) reset.mutate();
-      }}>{reset.isPending ? <><LoaderCircle size={15} className="animate-spin" /> Processando documentos...</> : "Reiniciar demonstração"}</button>
+      <div className="admin-reset-heading"><span className="kpi-icon"><RotateCcw size={20} /></span><div><h2>Carteira inicial</h2><p className="subtitle">Somente dados sintéticos</p></div></div>
+      <p>Os envios, as revisões e as publicações da sessão serão descartados. A carteira original será restaurada e os documentos iniciais serão processados novamente.</p>
+      {reset.error && <div className="alert error" role="alert">{reset.error.message}</div>}
+      {reset.data && <dl className="admin-stats">
+        <div><dt>Contratos</dt><dd>{reset.data.summary.contracts}</dd></div>
+        <div><dt>Documentos</dt><dd>{reset.data.summary.documents}</dd></div>
+        <div><dt>Publicações</dt><dd>{reset.data.summary.publications}</dd></div>
+      </dl>}
+      <button className="btn btn-primary" disabled={reset.isPending} onClick={() => confirmation.current?.showModal()}>
+        {reset.isPending ? <><LoaderCircle size={16} className="animate-spin" /> Restaurando carteira…</> : <><RotateCcw size={16} /> Reiniciar demonstração</>}
+      </button>
+      {reset.isPending && <p className="admin-progress" role="status">Aguarde o processamento dos documentos iniciais.</p>}
     </section>
+    <dialog className="review-dialog card" ref={confirmation} aria-labelledby="reset-confirm-title">
+      <span className="eyebrow">Confirmação</span><h2 id="reset-confirm-title">Reiniciar demonstração?</h2>
+      <p className="subtitle">Isso apaga as alterações da sessão e restaura a carteira original.</p>
+      <div className="finding-actions">
+        <button className="btn btn-outline" onClick={() => confirmation.current?.close()} autoFocus>Cancelar</button>
+        <button className="btn btn-gold" onClick={() => { confirmation.current?.close(); reset.mutate(); }}>Confirmar reinício</button>
+      </div>
+    </dialog>
+    {reset.data && toastVisible && <div className="reset-toast card">
+      <div role="status"><CheckCircle2 size={21} /><div><strong>Demonstração reiniciada</strong><p>Carteira restaurada em {reset.data.elapsed} s.</p></div></div>
+      <button className="btn btn-quiet" aria-label="Fechar notificação" onClick={() => setToastVisible(false)}>×</button>
+    </div>}
   </div>;
 }
 
@@ -311,7 +355,7 @@ function OcrBadge() {
 function PortfolioRow({ row, isClient }: { row: ContractRow; isClient: boolean }) {
   const renewal = renewalValue(row.rules.renovacao?.value);
   const notice = row.rules.aviso_nao_renovacao?.value;
-  const rowPending = row.rules.atualizacao_em_revisao;
+  const rowPending = row.rules.atualizacao_em_revisao === true;
   const status = row.rules.aviso_nao_renovacao?.status || row.rules.renovacao?.status || "sem_publicacao";
   const sourceCount = row.rules.aviso_nao_renovacao?.evidence_count || row.rules.renovacao?.evidence_count || 0;
   return <tr className={cx(rowPending && "changed-row")}>
@@ -348,6 +392,7 @@ function ContractPage({ user }: { user: User }) {
     <div className="detail-hero">
       <div><Link to={isClient ? "/portal" : `/clientes/${contract.company_id}`} className="breadcrumb"><ArrowLeft size={13} /> Voltar à carteira</Link><div className="detail-code">{contract.code} · {contract.supplier}</div><h1>{contract.title}</h1><p className="subtitle">Vigência: {dateLabel(contract.start_date)} a {dateLabel(contract.end_date)}</p></div>
       <div className="detail-actions">
+        {user.role === "advogado" && <Link className="btn btn-outline" to="/como-decide" state={{ contractId: contract.id }}>Como o Klauz decide <ArrowRight size={15} /></Link>}
         <Link className="btn btn-outline" to={`/chat?contract_id=${contract.id}`}><Sparkles size={16} /> Perguntar à IA</Link>
         {!isClient && <button className="btn btn-gold" onClick={() => setTab("Documentos")}><UploadCloud size={16} /> Enviar documento</button>}
       </div>
