@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { ArrowRight, BookOpen, FileCheck2, FileText, UploadCloud } from "lucide-react";
 import { Link } from "react-router-dom";
-import { categoryNames } from "./api";
+import { api, categoryNames } from "./api";
 import { LoadNotice, localTime, SectionIntro } from "./ExtensionUi";
 import { extensions, type User } from "./extensionsApi";
-import { reviewStatuses, useWorkspacePortfolio } from "./PortfolioData";
+import { hasCurrentPublication, reviewStatuses, useWorkspacePortfolio } from "./PortfolioData";
 
 export default function WorkspaceLibrary({ user, mode }: { user: User; mode: "review" | "sources" }) {
   const isReview = mode === "review";
@@ -16,12 +16,24 @@ export default function WorkspaceLibrary({ user, mode }: { user: User; mode: "re
   const fold = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase("pt-BR");
   const rows = (portfolio.data?.rows ?? []).filter((row) =>
     (!company || String(row.company_id) === company) && fold([row.code, row.title, row.supplier].join(" ")).includes(fold(search.trim())));
+  const reviewed = isReview ? rows.filter((row) => Object.keys(categoryNames).some((key) => row.rules[key]?.status === "revisado")) : [];
+  const details = useQueries({ queries: reviewed.map((row) => ({
+    queryKey: ["contract", String(row.id)],
+    queryFn: () => api<{ publications: Parameters<typeof hasCurrentPublication>[1] }>(`/contracts/${row.id}`),
+  })) });
+  const publicationsByContract = new Map(reviewed.map((row, index) => [row.id, details[index].data?.publications]));
   const published = (activity.data ?? []).flatMap((event) => {
     const row = rows.find((item) => item.code === event.contrato);
     return event.tipo === "publicacao" && row ? [{ event, row }] : [];
   });
   const pending = rows.flatMap((row) => {
-    const names = Object.entries(categoryNames).filter(([key]) => reviewStatuses.includes(row.rules[key]?.status)).map(([, label]) => label);
+    const names = Object.entries(categoryNames).flatMap(([key, label]) => {
+      const rule = row.rules[key];
+      if (reviewStatuses.includes(rule?.status)) return [`${label} (revisar)`];
+      const publications = publicationsByContract.get(row.id);
+      if (rule?.status === "revisado" && publications && !hasCurrentPublication({ ...rule, category: key }, publications)) return [`${label} (publicar)`];
+      return [];
+    });
     return names.length ? [{ row, names }] : [];
   });
   return <div className="grid extension-page">
@@ -37,10 +49,11 @@ export default function WorkspaceLibrary({ user, mode }: { user: User; mode: "re
       {!rows.length && <p className="card panel muted" role="status">Nenhum contrato encontrado.</p>}
       {isReview ? <div className="library-grid">
         <section className="card panel">
-          <div className="extension-section-head"><h2><FileCheck2 size={17} /> Aguardando revisão</h2><span className="badge badge-amber">{pending.length} contratos</span></div>
+          <div className="extension-section-head"><h2><FileCheck2 size={17} /> Aguardando revisão ou publicação</h2><span className="badge badge-amber">{pending.length} contratos</span></div>
+          <LoadNotice loading={details.some((detail) => detail.isLoading)} error={details.find((detail) => detail.error)?.error} />
           {pending.length ? pending.map(({ row, names }) => <Link className="library-row" key={row.id} to={`/contratos/${row.id}?tab=achados`}>
             <span><strong>{row.code} · {row.supplier}</strong><small>{names.join(" · ")}</small></span><ArrowRight size={16} />
-          </Link>) : <p className="muted">Nenhum contrato aguardando revisão nesta seleção.</p>}
+          </Link>) : !details.some((detail) => detail.isLoading || detail.error) && <p className="muted">Nenhum contrato aguardando revisão ou publicação nesta seleção.</p>}
         </section>
         <section className="card panel">
           <div className="extension-section-head"><h2><BookOpen size={17} /> Publicações recentes</h2></div>

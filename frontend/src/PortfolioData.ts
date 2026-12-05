@@ -11,6 +11,12 @@ export type ContractRow = {
 export type PortfolioCompany = { id: number; name: string };
 
 export const reviewStatuses = ["aguardando_revisao", "revisao_necessaria"];
+type Conclusion = { category: string; status: string; value: unknown; evidence?: Evidence[] };
+export function hasCurrentPublication(finding: Conclusion, publications: Conclusion[] = []) {
+  return publications.some((item) => item.status === "publicado" && item.category === finding.category &&
+    JSON.stringify(item.value) === JSON.stringify(finding.value) &&
+    JSON.stringify(item.evidence?.map((e) => e.id)) === JSON.stringify(finding.evidence?.map((e) => e.id)));
+}
 export function useWorkspacePortfolio(user: User) {
   return useQuery({
     queryKey: ["contracts", "workspace", user.id],

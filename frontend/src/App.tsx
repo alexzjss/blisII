@@ -19,7 +19,7 @@ import QualityPage from "./QualityPage";
 import OverviewPage from "./OverviewPage";
 import QuestionsPage, { useQuestions } from "./QuestionsPage";
 import { findingWarning, LegalRuleFields, legalRuleValue, SecurityBadge, SecurityPreview } from "./LegalRules";
-import { ContractRow, reviewStatuses, Rule, useWorkspacePortfolio } from "./PortfolioData";
+import { ContractRow, hasCurrentPublication, reviewStatuses, Rule, useWorkspacePortfolio } from "./PortfolioData";
 import SuggestedQuestions, { suggestions } from "./SuggestedQuestions";
 import AssistantVoice from "./AssistantVoice";
 import BatchUpload from "./BatchUpload";
@@ -638,9 +638,7 @@ function EvidenceCard({ evidence }: { evidence: Evidence }) {
 }
 
 function FindingsPanel({ contract, findings, onChanged }: { contract: any; findings: any[]; onChanged: () => void }) {
-  const isPublished = (finding: any) => contract.publications?.some((item: any) => item.status === "publicado" &&
-    item.category === finding.category && JSON.stringify(item.value) === JSON.stringify(finding.value) &&
-    JSON.stringify(item.evidence?.map((e: Evidence) => e.id)) === JSON.stringify(finding.evidence?.map((e: Evidence) => e.id)));
+  const isPublished = (finding: any) => hasCurrentPublication(finding, contract.publications);
   const canPublish = findings.some((finding) => finding.status === "revisado" && !isPublished(finding));
   const publishAll = useMutation({
     mutationFn: () => api(`/contracts/${contract.id}/publish-reviewed`, {
