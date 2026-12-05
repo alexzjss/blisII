@@ -3,7 +3,10 @@ from datetime import date
 
 from sqlalchemy.exc import IntegrityError
 
-from .models import DocumentFact, Supplier
+from .models import Document, DocumentFact, Supplier
+
+
+DATE_FACT_FIELDS = {"start_date": "data_inicio", "end_date": "data_termino"}
 
 
 def supplier_by_name(db, name):
@@ -34,6 +37,19 @@ def _date(value):
         return None
 
 
+def extracted_contract_date(db, contract_id, field):
+    date_key = DATE_FACT_FIELDS[field]
+    values = db.query(DocumentFact.value_json).join(
+        Document, Document.id == DocumentFact.document_id
+    ).filter(
+        Document.contract_id == contract_id, Document.populate_contract.is_(True),
+        Document.archived_at.is_(None), Document.alerta_seguranca.is_(None),
+        Document.processing_status == "concluido",
+        DocumentFact.category == "vigencia", DocumentFact.quote_verified.is_(True),
+    ).order_by(Document.id, DocumentFact.page, DocumentFact.id)
+    return next((parsed for (value,) in values if (parsed := _date(value.get(date_key))) is not None), None)
+
+
 def populate_metadata(db, contract, document, pages):
     pending = contract.metadata_pending or []
     if not pending or not document.populate_contract:
@@ -46,8 +62,8 @@ def populate_metadata(db, contract, document, pages):
         value = fact.value_json
         candidates["title"].append(_text(value.get("titulo"), 240))
         candidates["supplier"].append(_text(value.get("fornecedor"), 180))
-        candidates["start_date"].append(_date(value.get("data_inicio")))
-        candidates["end_date"].append(_date(value.get("data_termino")))
+        for field, key in DATE_FACT_FIELDS.items():
+            candidates[field].append(_date(value.get(key)))
 
     # Older cached extractions do not include names; use an explicit party block when present.
     if pages:

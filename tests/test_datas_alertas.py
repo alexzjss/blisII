@@ -6,7 +6,10 @@ from fastapi.testclient import TestClient
 from pypdf import PdfReader
 
 from backend.app.agent import execute_tool
-from backend.app.models import AlertConfig, AnalysisRun, AuditEvent, Company, Contract, DateOverride, Finding, User
+from backend.app.contract_metadata import populate_metadata
+from backend.app.models import (
+    AlertConfig, AnalysisRun, AuditEvent, Company, Contract, DateOverride, Document, DocumentFact, Finding, User,
+)
 from test_admin import login, seeded_api
 
 
@@ -107,6 +110,42 @@ def test_end_date_override_uses_existing_recalculation_and_reset(seeded_api):
         with factory() as db:
             assert db.query(DateOverride).count() == db.query(AlertConfig).count() == 0
             assert db.get(Contract, contract_id).end_date == base
+
+
+def test_revoke_restores_date_extracted_while_manual_override_was_active(seeded_api):
+    app, factory = seeded_api
+    _, company_id, _ = _ids(factory)
+    with factory() as db:
+        contract = Contract(company_id=company_id, code="CT-AUR-PENDENTE", metadata_pending=["end_date"])
+        db.add(contract)
+        db.commit()
+        contract_id = contract.id
+    with TestClient(app) as lawyer:
+        lawyer_id = login(lawyer, "helena@klauz.demo").json()["id"]
+        path = f"/api/contracts/{contract_id}/datas-manuais"
+        manual = lawyer.post(path, json=_payload("2027-08-05", "termino_vigencia"))
+        assert manual.status_code == 201
+        with factory() as db:
+            document = Document(
+                contract_id=contract_id, company_id=company_id, kind="contrato", title="Contrato pendente",
+                formal_status="formalizado", sha256="a" * 64, storage_key="demo.pdf", filename="demo.pdf",
+                uploaded_by=lawyer_id, populate_contract=True, processing_status="concluido",
+            )
+            db.add(document)
+            db.flush()
+            db.add(DocumentFact(document_id=document.id, category="vigencia",
+                                value_json={"data_termino": "2027-04-30"}, quote="Término em 30/04/2027.",
+                                page=1, clause_ref="Cláusula 1", quote_verified=True))
+            db.flush()
+            contract = db.get(Contract, contract_id)
+            populate_metadata(db, contract, document, [])
+            assert contract.end_date == date(2027, 8, 5)
+            db.commit()
+        assert lawyer.delete(f"/api/datas-manuais/{manual.json()['id']}").status_code == 204
+        with factory() as db:
+            contract = db.get(Contract, contract_id)
+            assert contract.end_date == date(2027, 4, 30)
+            assert "end_date" not in (contract.metadata_pending or [])
 
 
 @pytest.mark.parametrize("invalid", [[], [-1], [366], [7, 7], [True], ["7"], [1, 2, 3, 4, 5, 6, 7]])

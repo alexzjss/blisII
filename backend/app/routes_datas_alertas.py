@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, BeforeValidator, Field, StringConstraints, field_validator
 from sqlalchemy.orm import Session
 
+from .contract_metadata import extracted_contract_date
 from .db import get_db
 from .models import ALERT_ANTECEDENCIAS, ALERT_CANAIS, ALERT_CATEGORIAS, AlertConfig, DateOverride, User
 from .routes_contratos import DATE_FIELDS, _audit, finish_contract_edit, get_contract, set_contract_date
@@ -140,8 +141,11 @@ def revoke_date(override_id: int, db: Session = Depends(get_db), user: User = De
     row.revoked_at = datetime.now(timezone.utc)
     field = DATE_FIELDS.get(row.campo)
     if field:
-        set_contract_date(contract, field, row.previous_value, override=row.previously_overridden)
-        if row.previously_pending and field not in (contract.metadata_pending or []):
+        restored = row.previous_value
+        if restored is None and row.previously_pending and not row.previously_overridden:
+            restored = extracted_contract_date(db, contract.id, field)
+        set_contract_date(contract, field, restored, override=row.previously_overridden)
+        if restored is None and row.previously_pending and field not in (contract.metadata_pending or []):
             contract.metadata_pending = [*(contract.metadata_pending or []), field]
     _audit(db, user, "date_override", row.id, "data_manual_revogada",
            {"contract_id": contract.id, "company_id": contract.company_id, "campo": row.campo})
