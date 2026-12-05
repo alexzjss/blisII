@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, ClipboardCheck, Clock3, FileCheck2, Play, ShieldCheck } from "lucide-react";
+import { labelCategories } from "./api";
 import { extensions, QualityItem, User } from "./extensionsApi";
 import { LoadNotice, localTime, readable, seconds, SectionIntro } from "./ExtensionUi";
 
@@ -48,7 +49,7 @@ function QualityTable({ title, items }: { title: string; items?: QualityItem[] }
   if (!items?.length) return null;
   return <details className="extension-details"><summary>{title} <span className="badge badge-blue">{items.length} itens</span></summary>
     <div className="table-wrap"><table className="quality-table"><thead><tr><th>Contrato / teste</th><th>Esperado</th><th>Obtido</th><th>Resultado</th></tr></thead>
-      <tbody>{items.map((item, index) => <tr key={index}><td><strong>{item.contrato || "—"}</strong><br />{item.pergunta || item.campo}</td><td>{readable(item.esperado)}</td><td>{readable(item.obtido ?? item.resposta)}{item.verificacao && <div className="doc-subtitle">Verificação: {item.verificacao}</div>}</td><td><span className={`badge ${item.ok === undefined ? "badge-gray" : item.ok ? "badge-green" : "badge-red"}`}>{item.ok === undefined ? "—" : item.ok ? "Correto" : "Divergente"}</span></td></tr>)}</tbody>
+      <tbody>{items.map((item, index) => <tr key={index}><td><strong>{item.contrato || "—"}</strong><br />{item.pergunta || (item.campo && labelCategories(item.campo))}</td><td>{readable(item.esperado)}</td><td>{readable(item.obtido ?? item.resposta)}{item.verificacao && <div className="doc-subtitle">Verificação: {item.verificacao}</div>}</td><td><span className={`badge ${item.ok === undefined ? "badge-gray" : item.ok ? "badge-green" : "badge-red"}`}>{item.ok === undefined ? "—" : item.ok ? "Correto" : "Divergente"}</span></td></tr>)}</tbody>
     </table></div>
   </details>;
 }

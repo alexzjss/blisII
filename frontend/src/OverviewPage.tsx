@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Building2, CalendarClock, Clock3, FileCheck2, History, MessageSquareText, ShieldAlert, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
-import { categoryNames, moneyDate } from "./api";
+import { categoryNames, labelCategories, moneyDate } from "./api";
 import { LoadNotice, localTime } from "./ExtensionUi";
 import { BusinessValue, CompanyOverview, contractStages, extensions, PendingItem, User } from "./extensionsApi";
 import ContractCalendar from "./ContractCalendar";
@@ -57,13 +57,14 @@ function CompanyCard({ company }: { company: CompanyOverview }) {
     </div>
     <div className="overview-deadline">
       <CalendarClock size={16} aria-hidden="true" />
-      <div><strong>Próximo prazo</strong><small>{deadline ? `${deadline.codigo} · ${categoryNames[deadline.categoria] || deadline.categoria} · ${moneyDate(deadline.data)} (${deadline.dias_restantes} d)` : "Nenhum prazo previsto."}</small></div>
+      <div><strong>Próximo prazo</strong><small>{deadline ? `${deadline.codigo} · ${labelCategories(deadline.categoria)} · ${moneyDate(deadline.data)} (${deadline.dias_restantes} d)` : "Nenhum prazo previsto."}</small></div>
     </div>
   </Link>;
 }
 
 function PendingRow({ item, questionId }: { item: PendingItem; questionId?: number }) {
   const { icon: Icon, label, tone } = pendingTypes[item.tipo];
+  const summary = item.tipo === "revisao" ? labelCategories(item.resumo) : item.resumo;
   const contractLink = item.contrato_id == null ? undefined : `/contratos/${item.contrato_id}`;
   const href = item.tipo === "duvida" ? questionId ? `/duvidas?id=${questionId}` : "/duvidas"
     : item.tipo === "revisao" && contractLink ? contractLink + "?tab=achados"
@@ -71,7 +72,7 @@ function PendingRow({ item, questionId }: { item: PendingItem; questionId?: numb
     : item.link && /^\/(?![\/\\])/.test(item.link) ? item.link : contractLink;
   return <li>
     <span className={`badge badge-${tone}`}><Icon size={14} /> {label}</span>
-    <div>{href ? <Link to={href}>{item.resumo} <ArrowRight size={13} /></Link> : <strong>{item.resumo}</strong>}
+    <div>{href ? <Link to={href}>{summary} <ArrowRight size={13} /></Link> : <strong>{summary}</strong>}
       <small>{[item.empresa, item.codigo, localTime(item.criado_em)].filter(Boolean).join(" · ")}</small>
     </div>
   </li>;
@@ -164,7 +165,7 @@ export default function OverviewPage({ user }: { user: User }) {
         </section>
         <section className="card panel"><div className="extension-section-head"><h2>Atividade recente</h2><Link to="/auditoria" className="overview-company-link">Abrir auditoria <ArrowRight size={14} /></Link></div>
           {data.atividades.length ? <ul className="overview-list">{data.atividades.map((event) => <li key={event.id}>
-            <span className="audit-dot"><History size={14} /></span><div><strong>{event.resumo}</strong><small>{[event.contrato, event.usuario || "Sistema", localTime(event.quando)].filter(Boolean).join(" · ")}</small></div>
+            <span className="audit-dot"><History size={14} /></span><div><strong>{labelCategories(event.resumo)}</strong><small>{[event.contrato, event.usuario || "Sistema", localTime(event.quando)].filter(Boolean).join(" · ")}</small></div>
           </li>)}</ul> : <p className="extension-empty">Nenhuma atividade registrada.</p>}
         </section>
       </div>

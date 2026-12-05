@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ArrowRight, BookOpen, FileCheck2, FileText, UploadCloud } from "lucide-react";
 import { Link } from "react-router-dom";
-import { api, categoryNames } from "./api";
+import { api, categoryNames, labelCategories } from "./api";
 import { LoadNotice, localTime, SectionIntro } from "./ExtensionUi";
 import { extensions, type User } from "./extensionsApi";
 import { hasCurrentPublication, reviewStatuses, useWorkspacePortfolio } from "./PortfolioData";
@@ -62,7 +62,7 @@ export default function WorkspaceLibrary({ user, mode }: { user: User; mode: "re
           <div className="extension-section-head"><h2><BookOpen size={17} /> Publicações recentes</h2></div>
           <LoadNotice loading={activity.isLoading} error={activity.error} />
           {activity.data && (published.length ? published.map(({ row, event }) => <Link className="library-row" key={event.id} to={`/contratos/${row.id}?tab=historico`}>
-            <span><strong>{row.code} · {event.resumo}</strong><small>{localTime(event.quando)}{event.usuario && ` · ${event.usuario}`}</small></span><ArrowRight size={16} />
+            <span><strong>{row.code} · {labelCategories(event.resumo)}</strong><small>{localTime(event.quando)}{event.usuario && ` · ${event.usuario}`}</small></span><ArrowRight size={16} />
           </Link>) : <p className="muted">Nenhuma publicação nos eventos recentes desta seleção.</p>)}
         </section>
       </div> : rows.map((row) => {

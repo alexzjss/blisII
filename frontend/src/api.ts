@@ -36,9 +36,12 @@ export const moneyDate = (date?: string | null) =>
   date ? new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC" }).format(new Date(`${date.slice(0, 10)}T12:00:00Z`)) : "—";
 
 export const categoryNames: Record<string, string> = {
-  renovacao: "Renovação automática",
-  aviso_nao_renovacao: "Aviso para não renovar",
+  renovacao: "Renovação",
+  aviso_nao_renovacao: "Aviso de não renovação",
   vigencia: "Vigência",
   rescisao: "Rescisão",
   limitacao_responsabilidade: "Limitação de responsabilidade",
 };
+
+const categoryKeys = new RegExp(`\\b(?:${Object.keys(categoryNames).join("|")})\\b`, "g");
+export const labelCategories = (text: string) => text.replace(categoryKeys, (key) => categoryNames[key]);
