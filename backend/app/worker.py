@@ -5,7 +5,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 from sqlalchemy import func
 
 from .analysis import prepare_findings
@@ -26,6 +26,7 @@ from .storage import storage_backend
 logger = logging.getLogger(__name__)
 _thread = None
 _stop = threading.Event()
+NO_TEXT_ERROR = "PDF sem texto selecionável — envie um PDF com texto ou cadastre manualmente"
 
 
 def _analyze_contract(db, contract, model_id=None, usage=None):
@@ -82,6 +83,42 @@ def _analyze_contract(db, contract, model_id=None, usage=None):
     db.commit()
 
 
+def extract_document_pages(content, textract_client=None):
+    reader = PdfReader(io.BytesIO(content))
+    pages = [page.extract_text() or "" for page in reader.pages]
+    if len(pages) > 50 or len(content) > 10 * 1024 * 1024:
+        raise ValueError("PDF acima do limite de tamanho ou páginas.")
+    if any(text.strip() for text in pages):
+        if sum(len(text.strip()) for text in pages) < 200:
+            raise ValueError(NO_TEXT_ERROR)
+        return pages, False
+    try:
+        if textract_client is None:
+            import boto3
+
+            region = os.getenv("AWS_REGION", os.getenv("AWS_DEFAULT_REGION", "us-east-1"))
+            textract_client = boto3.client("textract", region_name=region)
+        ocr_pages = []
+        for page in reader.pages:
+            writer = PdfWriter()
+            writer.add_page(page)
+            page_pdf = io.BytesIO()
+            writer.write(page_pdf)
+            response = textract_client.detect_document_text(
+                Document={"Bytes": page_pdf.getvalue()}
+            )
+            lines = [
+                block["Text"] for block in response.get("Blocks", [])
+                if block.get("BlockType") == "LINE" and block.get("Text")
+            ]
+            ocr_pages.append("\n".join(lines))
+    except Exception as exc:
+        raise ValueError(NO_TEXT_ERROR) from exc
+    if not any(text.strip() for text in ocr_pages):
+        raise ValueError(NO_TEXT_ERROR)
+    return ocr_pages, True
+
+
 def process_document(document_id):
     db = SessionLocal()
     try:
@@ -94,14 +131,11 @@ def process_document(document_id):
         document.processing_error = None
         db.commit()
         content = storage_backend().get(document.storage_key)
-        reader = PdfReader(io.BytesIO(content))
-        pages = [page.extract_text() or "" for page in reader.pages]
-        if len(pages) > 50 or len(content) > 10 * 1024 * 1024:
-            raise ValueError("PDF acima do limite de tamanho ou páginas.")
-        if sum(len(text.strip()) for text in pages) < 200:
-            raise ValueError("PDF sem texto selecionável — envie um PDF com texto ou cadastre manualmente")
-        model_id, usage = extract_and_save(db, document, pages)
+        pages, used_ocr = extract_document_pages(content)
+        document.ocr = used_ocr
         document.pages = len(pages)
+        db.commit()
+        model_id, usage = extract_and_save(db, document, pages)
         document.processing_status = "concluido"
         db.commit()
         contract = db.query(Contract).filter_by(id=document.contract_id).first()

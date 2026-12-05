@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -342,3 +344,116 @@ def test_agent_returns_no_foreign_contract_data(scoped_api, monkeypatch):
         "aviso": "Contrato não encontrado no contexto autorizado."
     }
     assert "dias" not in str(body)
+
+
+def test_agent_uses_basaltu_query_and_returns_external_citation(scoped_api, monkeypatch):
+    import boto3
+
+    from backend.app import basaltu
+
+    calls = []
+    external_result = [{
+        "norma": "Lei nº 10.406/2002",
+        "artigo": "Art. 421",
+        "trecho": "A liberdade contratual será exercida nos limites da função social.",
+        "link": "https://example.test/lei",
+    }]
+
+    def fake_call_tool(name, arguments, timeout=8.0):
+        calls.append((name, arguments, timeout))
+        return external_result
+
+    monkeypatch.setattr(basaltu, "call_tool", fake_call_tool)
+
+    class FakeBedrock:
+        calls = 0
+
+        def converse(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                message = {
+                    "role": "assistant",
+                    "content": [{
+                        "toolUse": {
+                            "name": "pesquisar_legislacao",
+                            "toolUseId": "law-1",
+                            "input": {
+                                "consulta": "prorrogação automática de contratos",
+                                "tipo": "legislacao",
+                            },
+                        }
+                    }],
+                }
+            else:
+                tool_result = kwargs["messages"][-1]["content"][0]["toolResult"]["content"][0]["json"]
+                assert isinstance(tool_result, dict)
+                citation = tool_result["resultado"][0]
+                message = {
+                    "role": "assistant",
+                    "content": [{
+                        "text": (
+                            "Como referência geral, consulte [[fonte:"
+                            f"{citation['id']}]]. Não é parecer."
+                        )
+                    }],
+                }
+            return {"output": {"message": message}}
+
+    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: FakeBedrock())
+    client, _, _, _ = scoped_api
+    client.post("/api/auth/login", json={
+        "email": "advogado@example.test", "password": "senha"
+    })
+    response = client.post("/api/agent/ask", json={
+        "question": "Qual a base legal da prorrogação automática de contratos?"
+    })
+
+    assert response.status_code == 200
+    body = response.json()
+    assert calls == [(
+        "buscar_legislacao",
+        {"consulta": "prorrogação automática de contratos", "limite": 3, "resumido": True},
+        8.0,
+    )]
+    assert body["citations"] == [{
+        "id": "lei:lei_no_10_406_2002:art_421",
+        "trecho": "A liberdade contratual será exercida nos limites da função social.",
+        "link": "https://example.test/lei",
+        "external": True,
+        "source": "Basaltu",
+        "norma": "Lei nº 10.406/2002",
+    }]
+
+
+def test_image_only_pdf_upload_is_queued_for_ocr(scoped_api, monkeypatch):
+    from backend.app import main
+
+    class MemoryStorage:
+        def put(self, key, content):
+            self.key = key
+            self.content = content
+
+    storage = MemoryStorage()
+    monkeypatch.setattr(main, "storage_backend", lambda: storage)
+    image_pdf = Path(__file__).resolve().parents[1] / "data/demo-uploads/pdf-sem-texto.pdf"
+    client, _, ids, _ = scoped_api
+    client.post("/api/auth/login", json={
+        "email": "advogado@example.test", "password": "senha"
+    })
+    response = client.post(
+        f"/api/contracts/{ids['contract_a']}/documents",
+        data={
+            "kind": "contrato",
+            "formal_status": "formalizado",
+            "effective_date": "2025-01-01",
+            "visibility": "interno",
+        },
+        files={"file": ("pdf-sem-texto.pdf", image_pdf.read_bytes(), "application/pdf")},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["processing_status"] == "pendente"
+    detail = client.get(f"/api/contracts/{ids['contract_a']}").json()
+    document = next(item for item in detail["documents"] if item["id"] == response.json()["id"])
+    assert document["ocr"] is False
+    assert storage.content.startswith(b"%PDF")

@@ -90,13 +90,14 @@ def render_image_only_pdf(destination):
     draw = ImageDraw.Draw(image)
     font = ImageFont.load_default()
     draw.rectangle((0, 0, 1240, 195), fill="#0B1F3A")
-    draw.text((100, 75), "CONTRATO DE PRESTACAO DE SERVICOS", fill="white", font=font)
-    draw.text((100, 260), "CONTRATANTE: Empresa demonstrativa S.A.", fill="#17283e", font=font)
-    draw.text((100, 315), "CONTRATADA: Fornecedor demonstrativo Ltda.", fill="#17283e", font=font)
+    draw.text((100, 75), "TERMO ADITIVO N 2 AO CONTRATO CT-AUR-001", fill="white", font=font)
+    draw.text((100, 260), "CONTRATANTE: Aurora", fill="#17283e", font=font)
+    draw.text((100, 315), "CONTRATADA: Alfa Logistica Ltda.", fill="#17283e", font=font)
     text = (
-        "Este arquivo de demonstracao foi digitalizado como imagem. O texto nao possui "
-        "camada selecionavel e deve ser encaminhado para cadastro manual. "
-        "A vigencia contratual e de 12 meses, com renovacao mediante aviso previo."
+        "As partes assinam este Termo Aditivo em 01/01/2027. O Aditivo numero 2 ao "
+        "Contrato CT-AUR-001 altera a clausula 3.2: a parte que nao desejar a renovacao "
+        "devera notificar a outra, por escrito, com antecedencia minima de 45 dias "
+        "corridos do termino da vigencia. Permanecem ratificadas as demais clausulas."
     )
     lines = textwrap.wrap(text, width=85)
     y = 480

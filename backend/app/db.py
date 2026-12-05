@@ -1,6 +1,6 @@
 import os
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 
@@ -29,4 +29,12 @@ def get_db():
 def create_tables(target_engine=None):
     from . import models  # noqa: F401
 
-    Base.metadata.create_all(target_engine or engine)
+    target_engine = target_engine or engine
+    Base.metadata.create_all(target_engine)
+    columns = {column["name"] for column in inspect(target_engine).get_columns("documents")}
+    if "ocr" not in columns:
+        default = "FALSE" if target_engine.dialect.name == "postgresql" else "0"
+        with target_engine.begin() as connection:
+            connection.execute(text(
+                f"ALTER TABLE documents ADD COLUMN ocr BOOLEAN NOT NULL DEFAULT {default}"
+            ))

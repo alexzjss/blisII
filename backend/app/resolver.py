@@ -16,6 +16,7 @@ CATEGORIES = (
     "limitacao_responsabilidade",
 )
 CONFLICT_SENSITIVE = {"vigencia", "renovacao", "aviso_nao_renovacao"}
+OCR_REVIEW_REASON = "Texto obtido por OCR — conferir com o original antes de publicar"
 MISSING_CLAUSE = (
     "Cláusula não localizada nos documentos formalizados — ausência de cláusula "
     "localizada não significa inexistência da obrigação."
@@ -150,6 +151,9 @@ def resolve(contract, documents, facts, links):
         fact_by_doc.setdefault(_get(fact, "document_id", _get(fact, "document_key")), []).append(fact)
     link_by_doc = {
         _get(link, "document_id", _get(link, "document_key")): link for link in links
+    }
+    ocr_document_ids = {
+        str(_document_id(document)) for document in documents if _get(document, "ocr", False)
     }
 
     eligible = []
@@ -358,6 +362,8 @@ def resolve(contract, documents, facts, links):
         if not applicable_facts:
             rule.gap_reason = rule.gap_reason or MISSING_CLAUSE
         rule.evidence = list(reversed(chain))
+        if any(str(item.get("document_id")) in ocr_document_ids for item in rule.evidence):
+            rule.gap_reason = OCR_REVIEW_REASON
         rule.status = "revisao_necessaria" if rule.gap_reason else "aguardando_revisao"
         output[category] = rule
 

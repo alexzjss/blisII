@@ -63,6 +63,7 @@ class Document(Base):
     uploaded_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
     processing_status: Mapped[str] = mapped_column(String(20), default="pendente", index=True)
     processing_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ocr: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     amendment_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     documents_referenced_missing: Mapped[list] = mapped_column(JSON, default=list)
     documents_referenced: Mapped[list] = mapped_column(JSON, default=list)

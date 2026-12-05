@@ -2,10 +2,12 @@ import json
 import os
 import re
 import time
+import unicodedata
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from . import basaltu
 from .models import AgentTrace, AnalysisRun, Company, Contract, Finding, Publication, Supplier
 from .security import assigned_company_ids
 
@@ -16,6 +18,7 @@ TOOL_SPECS = [
     {"toolSpec": {"name": "listar_carteira", "description": "Lista a carteira permitida ao usuário.", "inputSchema": {"json": {"type": "object", "properties": {}, "required": []}}}},
     {"toolSpec": {"name": "consultar_regra", "description": "Consulta uma regra de contrato sob o escopo do usuário.", "inputSchema": {"json": {"type": "object", "properties": {"contrato": {"type": "string"}, "categoria": {"type": "string", "enum": list(CATEGORIES)}}, "required": ["contrato", "categoria"]}}}},
     {"toolSpec": {"name": "consultar_historico", "description": "Consulta publicações e histórico acessíveis do contrato.", "inputSchema": {"json": {"type": "object", "properties": {"contrato": {"type": "string"}}, "required": ["contrato"]}}}},
+    {"toolSpec": {"name": "pesquisar_legislacao", "description": "Pesquisa legislação ou precedentes para contextualização jurídica geral, sem substituir as regras do contrato.", "inputSchema": {"json": {"type": "object", "properties": {"consulta": {"type": "string"}, "tipo": {"type": "string", "enum": ["legislacao", "precedentes"], "default": "legislacao"}}, "required": ["consulta"]}}}},
 ]
 
 
@@ -35,6 +38,15 @@ def _contract(db, user, query):
 def execute_tool(db: Session, user, name, args):
     company_ids = assigned_company_ids(db, user)
     client = user.role == "cliente"
+    if name == "pesquisar_legislacao":
+        tipo = args.get("tipo", "legislacao")
+        tool_name = "buscar_precedentes" if tipo == "precedentes" else "buscar_legislacao"
+        result = basaltu.call_tool(tool_name, {
+            "consulta": str(args.get("consulta", "")),
+            "limite": 3,
+            "resumido": True,
+        })
+        return _compact_external_results(result, tipo)
     if name == "listar_carteira":
         rows = []
         contracts = db.query(Contract).filter(Contract.company_id.in_(company_ids)).all()
@@ -137,8 +149,78 @@ def execute_tool(db: Session, user, name, args):
     raise HTTPException(status_code=400, detail="Ferramenta desconhecida.")
 
 
+def _id_component(value, fallback):
+    normalized = unicodedata.normalize("NFKD", str(value or "").strip())
+    ascii_value = normalized.encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", ascii_value)
+    return cleaned.strip("_-").lower() or fallback
+
+
+def _external_rows(result):
+    if isinstance(result, list):
+        return result
+    if not isinstance(result, dict):
+        return []
+    if isinstance(result.get("text"), str):
+        try:
+            return _external_rows(json.loads(result["text"]))
+        except json.JSONDecodeError:
+            return []
+    for key in ("resultados", "results", "items", "itens", "leis", "precedentes", "data"):
+        if key in result:
+            return _external_rows(result[key])
+    if any(key in result for key in ("norma", "artigo", "tribunal", "numero", "ementa")):
+        return [result]
+    return []
+
+
+def _compact_external_results(result, tipo):
+    if isinstance(result, dict) and result.get("erro"):
+        return {"erro": result["erro"]}
+    rows = []
+    for item in _external_rows(result)[:3]:
+        if not isinstance(item, dict):
+            continue
+        norma = item.get("norma") or item.get("lei") or item.get("nome") or item.get("titulo")
+        artigo = item.get("artigo") or item.get("dispositivo") or item.get("art") or "geral"
+        tribunal = item.get("tribunal") or item.get("corte") or item.get("orgao") or "tribunal"
+        numero = item.get("numero") or item.get("processo") or item.get("numero_processo") or "referencia"
+        prefix = "prec" if tipo == "precedentes" else "lei"
+        label = (
+            item.get("rotulo") or item.get("titulo") or item.get("ementa")
+            if prefix == "prec"
+            else norma or item.get("rotulo") or item.get("titulo")
+        )
+        existing_id = str(item.get("id") or "")
+        if existing_id.startswith(("lei:", "prec:")):
+            evidence_id = existing_id
+        elif prefix == "prec":
+            evidence_id = f"prec:{_id_component(tribunal, 'tribunal')}:{_id_component(numero, 'referencia')}"
+        else:
+            evidence_id = f"lei:{_id_component(norma, 'norma')}:{_id_component(artigo, 'geral')}"
+        trecho = (
+            item.get("trecho") or item.get("texto") or item.get("ementa")
+            or item.get("resumo") or item.get("excerpt") or ""
+        )
+        trecho = re.sub(r"\*\*(.*?)\*\*", r"\1", str(trecho))
+        trecho = trecho.replace("**", "")[:400]
+        link = item.get("link") or item.get("url") or item.get("href") or item.get("fonte_url")
+        row = {
+            "id": evidence_id,
+            "trecho": trecho,
+            "link": link,
+            "external": True,
+            "source": "Basaltu",
+        }
+        row["rotulo" if prefix == "prec" else "norma"] = str(label or "Referência jurídica")
+        rows.append(row)
+    return rows
+
+
 def _citation_index(value, index):
     if isinstance(value, dict):
+        if value.get("external") is True and value.get("id"):
+            index.setdefault(value["id"], value)
         evidence = value.get("evidence")
         if isinstance(evidence, list):
             for item in evidence:

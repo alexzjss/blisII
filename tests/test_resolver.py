@@ -2,7 +2,7 @@ from datetime import date
 
 from backend.app.analysis import prepare_findings
 from backend.app.extraction import quote_range
-from backend.app.resolver import CATEGORIES, MISSING_CLAUSE, resolve
+from backend.app.resolver import CATEGORIES, MISSING_CLAUSE, OCR_REVIEW_REASON, resolve
 
 
 def doc(key, kind, effective_date="2024-01-01", **kwargs):
@@ -210,6 +210,17 @@ def test_descriptive_facts_from_distinct_clauses_keep_all_evidence_without_confl
             if category == "rescisao"
             else {"Cláusula 9.1", "Cláusula 9.2"}
         )
+
+
+def test_ocr_evidence_forces_manual_review():
+    base = doc("base", "contrato")
+    base["ocr"] = True
+    result = resolve_all([base], base_facts())
+
+    for rule in result.values():
+        if rule.evidence:
+            assert rule.status == "revisao_necessaria"
+            assert rule.gap_reason == OCR_REVIEW_REASON
 
 
 def test_business_day_notice_does_not_calculate():

@@ -249,7 +249,7 @@ def create_app(start_worker=True, initialize_db=True):
                 "effective_date": d.effective_date.isoformat() if d.effective_date else None,
                 "visibility": d.visibility, "processing_status": d.processing_status,
                 "processing_error": d.processing_error, "pages": d.pages,
-                "changed_clauses": d.changed_clauses_json,
+                "changed_clauses": d.changed_clauses_json, "ocr": d.ocr,
             } for d in documents],
             "findings": findings,
             "publications": publications,
@@ -288,7 +288,7 @@ def create_app(start_worker=True, initialize_db=True):
         invalid_reason = None
         if len(content) > 10 * 1024 * 1024 or pages > 50:
             invalid_reason = "PDF acima do limite de 10 MB ou 50 páginas."
-        elif total_chars < 200:
+        elif pages == 0 or 0 < total_chars < 200:
             invalid_reason = "PDF sem texto selecionável — envie um PDF com texto ou cadastre manualmente"
         doc = Document(
             contract_id=contract.id, company_id=contract.company_id, kind=kind,

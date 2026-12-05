@@ -42,6 +42,10 @@ O gerador cria arquivos com texto selecionável, cabeçalho contratual com as pa
 
 O worker usa Bedrock Converse com escolha forçada da ferramenta de extração. Configure `AWS_REGION` e `BEDROCK_MODEL_ID`. Para desenvolvimento, as credenciais seguem a cadeia padrão do boto3; para Compose, exporte as credenciais no terminal antes de subir o serviço. Elas são encaminhadas ao container pelo ambiente e não devem ser salvas no repositório ou em arquivos de configuração.
 
+O agente também pode consultar legislação e precedentes pelo MCP público do Basaltu para contextualização geral. A chamada externa recebe somente o texto de `consulta`; PDFs, trechos de contratos, evidências e identificadores da empresa/carteira não são enviados. Os resultados são fontes externas e não substituem a regra contratual nem constituem parecer.
+
+PDFs sem texto selecionável usam o Textract (`detect_document_text`) por página quando a role AWS tem permissão `textract:DetectDocumentText`. O documento recebe `ocr: true`, e achados baseados no texto reconhecido ficam em revisão obrigatória antes de qualquer publicação.
+
 Por padrão, documentos ficam em armazenamento local privado no volume `app_storage`. Para S3 privado, defina `S3_BUCKET`; arquivos não são públicos e só são servidos por rotas que verificam a autorização.
 
 ## Deploy
