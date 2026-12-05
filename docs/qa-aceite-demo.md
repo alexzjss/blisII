@@ -9,9 +9,17 @@ DOMAIN=localhost docker compose exec -T app python -m app.seed
 python tests/acceptance/run_acceptance.py
 ```
 
-`KLAUZ_URL` muda o destino (padrão `http://localhost:8000`). `--skip-bedrock` pula upload/processamento e chat; os resets ainda exigem Bedrock se o cache do seed estiver frio. O processo retorna 1 quando um cenário falha.
+`KLAUZ_URL` muda o destino (padrão `http://localhost:8000`). Destinos fora de loopback entram em modo somente leitura por padrão. O comando abaixo faz login, consulta a carteira e fontes publicadas e testa o isolamento por GET sem alterar a demonstração. Não testa o chat, porque o endpoint grava a trilha da conversa.
 
-## Resultado local
+```sh
+KLAUZ_URL=https://100-62-179-246.sslip.io python tests/acceptance/run_acceptance.py --read-only
+```
+
+**Não habilite mutações no ambiente compartilhado.** Em uma instância remota isolada e autorizada, o aceite completo exige `KLAUZ_ALLOW_MUTATIONS=1`; `--read-only` sempre tem prioridade. `--skip-bedrock` pula upload/processamento e chat; os resets ainda exigem Bedrock se o cache do seed estiver frio.
+
+O aceite completo também pergunta pela base legal à Helena e valida que citações de legislação/precedentes do Basaltu têm ID `lei:`/`prec:`, link e marcação externa. Após o roteiro principal, envia `pdf-sem-texto.pdf` e verifica a flag `ocr`, a justificativa de revisão humana, o bloqueio da publicação e a preservação dos dados publicados. Integrações ainda não observáveis podem aparecer como `SKIP`; use `--require-integrations` após o deploy para que isso falhe. O processo retorna 1 quando um cenário falha.
+
+## Resultado local da rodada inicial (antes das integrações)
 
 | Cenário | Resultado |
 |---|---|
@@ -29,6 +37,12 @@ python tests/acceptance/run_acceptance.py
 Saída do aceite: `Summary: 30 PASS, 1 FAIL, 0 SKIP`. Suíte existente: `24 passed, 25 warnings in 8.48s`. O build, o seed e as chamadas reais do Bedrock foram executados. O seed retornou `{"status": "ok", "contracts": 11, "documents": 14, "publications": 40}`.
 
 O MVP não tem rota de publicação por ID: o aceite confirma os IDs existentes via Helena, testa o bloqueio nos endpoints de detalhe/histórico que os servem e verifica que as publicações Aurora não aparecem nos contratos do Horizonte. O visual da interface (inclusive clicabilidade do chip no navegador) não foi testado; o aceite abriu os endpoints que o chip consome.
+
+## Rodada de integrações
+
+- **Local, base `780d680`:** `Summary: 31 PASS, 2 FAIL, 2 SKIP`. O fluxo de upload, revisão/publicação e isolamento passou. O chat Horizonte ainda falhou em listar sua própria carteira (QA-01), e a resposta Aurora apresentou IDs do cálculo sem chips (QA-03). Basaltu e Textract não estavam nessa versão: o agente não chamou `pesquisar_legislacao` e o servidor rejeitou o PDF escaneado com a mensagem legada. O Docker Hub devolveu HTTP 429 no rebuild; foi usada a imagem da rodada inicial, depois de confirmar que nenhum arquivo de backend, frontend, dados ou build mudou entre as duas bases.
+- **Deploy, somente leitura:** `Summary: 8 PASS, 0 FAIL, 17 SKIP`. Saúde, quatro logins, carteira, acesso à fonte publicada e bloqueio do Horizonte passaram; foram verificadas 55 URLs protegidas, 13 documentos e 35 publicações. Nenhum reset, upload, revisão, publicação ou chat foi enviado.
+- **Proteção do executor:** `python -m unittest discover -s tests/acceptance -v` executou 3 testes e retornou `OK`.
 
 ## Defeitos e lacuna de apresentação
 
@@ -48,6 +62,12 @@ O MVP não tem rota de publicação por ID: o aceite confirma os IDs existentes 
 - **Reprodução:** sem `.env` com `DOMAIN`, execute `env -u DOMAIN docker compose up --build -d`, sem `--profile prod`.
 - **Esperado:** iniciar app e Postgres sem solicitar domínio do Caddy, que não está no perfil ativo.
 - **Observado:** `error while interpolating services.caddy.environment.DOMAIN: required variable DOMAIN is missing a value: Defina DOMAIN para o perfil prod`. O comando funcionou com `DOMAIN=localhost`.
+
+### QA-03 — IDs usados em citações do cálculo não viram chips
+
+- **Reprodução:** na Aurora, pergunte a Alfa: “Qual é o aviso para não renovar o CT-AUR-001 e qual a data-limite? Cite a fonte vigente e os IDs das evidências do cálculo da data-limite.” A sonda reproduziu mesmo no seed inicial; o aceite também observou o problema após publicar o aditivo.
+- **Esperado:** cada marcador `[[fonte:…]]` da resposta tem uma entrada correspondente em `citations` para abrir a fonte.
+- **Observado:** na sonda, a resposta usou `1:1:2.1.`, `1:1:3.1.` e `1:1:3.2.`, mas somente `1:1:3.2.` veio em `citations`. O trace confirmou que os três IDs estavam em `calculation.evidence_ids`, mas os dois primeiros não estavam em `evidence`; a montagem dos chips só percorre a lista `evidence`. O comportamento visual no navegador não foi verificado.
 
 ### Lacuna da UI — Histórico não exibe o valor anterior (inspeção de código)
 
