@@ -63,14 +63,19 @@ function HighlightedText({ text, ranges }: { text: string; ranges: { start: numb
 
 function App() {
   const location = useLocation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [signedOut, setSignedOut] = useState(false);
   const session = useQuery<User>({
-    queryKey: ["me"], queryFn: () => api("/me"), retry: false, refetchOnWindowFocus: false,
+    queryKey: ["me"], queryFn: () => api("/me"), enabled: !signedOut, retry: false, refetchOnWindowFocus: false,
   });
   if (session.isLoading) return <LoadingState />;
-  if (!session.data) {
+  if (signedOut || !session.data) {
     return location.pathname === "/login"
-      ? <LoginPage onLogin={(user) => queryClient.setQueryData(["me"], user)} />
+      ? <LoginPage onLogin={(user) => {
+        queryClient.setQueryData(["me"], user);
+        setSignedOut(false);
+      }} />
       : <Navigate to="/login" replace />;
   }
   if (location.pathname === "/login" || location.pathname === "/") {
@@ -80,7 +85,9 @@ function App() {
     <div className="app-shell">
       <Header user={session.data} onLogout={async () => {
         await api("/auth/logout", { method: "POST" });
+        setSignedOut(true);
         queryClient.clear();
+        navigate("/login", { replace: true });
       }} />
       <main className="main-content" id="conteudo" tabIndex={-1}>
         <Routes>
@@ -109,7 +116,7 @@ function App() {
   );
 }
 
-function Header({ user, onLogout }: { user: User; onLogout: () => void }) {
+function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> }) {
   const logout = useMutation({ mutationFn: async () => onLogout() });
   const questions = useQuestions(user, user.role === "advogado");
   const open = questions.data?.filter((question) => question.status === "aberta").length || 0;
