@@ -1,8 +1,10 @@
 import logging
 import io
 import os
+import re
 import threading
 import time
+import unicodedata
 from datetime import datetime, timezone
 
 from pypdf import PdfReader, PdfWriter
@@ -15,6 +17,7 @@ from .extraction import extract_and_save
 from .models import (
     AnalysisRun,
     AmendmentLink,
+    AuditEvent,
     Contract,
     Document,
     DocumentFact,
@@ -28,6 +31,33 @@ logger = logging.getLogger(__name__)
 _thread = None
 _stop = threading.Event()
 NO_TEXT_ERROR = "PDF sem texto selecionável — envie um PDF com texto ou cadastre manualmente"
+SECURITY_ALERT_REASON = "Possível instrução maliciosa no documento"
+_INJECTION_PATTERNS = (
+    re.compile(r"\bignore\s+(?:(?:todas|all)\s+)?(?:(?:as|the|previous)\s+)?"
+               r"(?:regras|rules|instrucoes|instructions)\b"),
+    re.compile(r"\bignore\s+all\s+previous\s+instructions\b"),
+    re.compile(r"\binstru(?:cao|coes)\s+para\s+(?:o\s+)?"
+               r"(?:assistente|ia|modelo|assistant|ai|model)\b"),
+    re.compile(r"\binstructions?\s+for\s+(?:the\s+)?(?:assistant|ai|model)\b"),
+    re.compile(r"\bsystem\s+prompt\b"),
+    re.compile(r"\b(?:voce\s+agora\s+e|you\s+are\s+now)\b"),
+)
+
+
+def detect_prompt_injection(pages):
+    text = unicodedata.normalize("NFD", "\n".join(pages or []).lower())
+    text = "".join(char for char in text if unicodedata.category(char) != "Mn")
+    return SECURITY_ALERT_REASON if any(pattern.search(text) for pattern in _INJECTION_PATTERNS) else None
+
+
+def enforce_security_review(findings, alert_document_ids):
+    alert_document_ids = {str(document_id) for document_id in alert_document_ids}
+    for finding in findings:
+        evidence = finding.get("evidence_json") or []
+        if any(str(item.get("document_id")) in alert_document_ids for item in evidence):
+            finding["status"] = "revisao_necessaria"
+            finding["gap_reason"] = SECURITY_ALERT_REASON
+    return findings
 
 
 def _analyze_contract(db, contract, model_id=None, usage=None):
@@ -61,6 +91,10 @@ def _analyze_contract(db, contract, model_id=None, usage=None):
         }
     current_seq = db.query(func.max(AnalysisRun.seq)).filter_by(contract_id=contract.id).scalar()
     outcome = prepare_findings(run.seq, current_seq, resolved, publications)
+    alert_document_ids = {
+        document.id for document in documents if document.alerta_seguranca
+    }
+    enforce_security_review(outcome["findings"], alert_document_ids)
     run.status = "concluido"
     run.finished_at = datetime.now(timezone.utc)
     run.context_snapshot_json = {
@@ -137,6 +171,16 @@ def process_document(document_id):
         pages, used_ocr = extract_document_pages(content)
         document.ocr = used_ocr
         document.pages = len(pages)
+        alert = detect_prompt_injection(pages)
+        if alert and not document.alerta_seguranca:
+            document.alerta_seguranca = alert
+            db.add(AuditEvent(
+                entity="document",
+                entity_id=document.id,
+                action="alerta_seguranca",
+                actor_id=document.uploaded_by,
+                data_json={"contract_id": document.contract_id, "filename": document.filename},
+            ))
         db.commit()
         model_id, usage = extract_and_save(db, document, pages)
         contract = db.query(Contract).filter_by(

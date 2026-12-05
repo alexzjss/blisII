@@ -257,6 +257,7 @@ def create_app(start_worker=True, initialize_db=True):
                 "visibility": d.visibility, "processing_status": d.processing_status,
                 "processing_error": d.processing_error, "pages": d.pages,
                 "changed_clauses": d.changed_clauses_json, "ocr": d.ocr,
+                "alerta_seguranca": d.alerta_seguranca,
             } for d in documents],
             "findings": findings,
             "publications": publications,
