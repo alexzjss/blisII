@@ -26,7 +26,8 @@ _FACTUAL = re.compile(
 _CAVEAT = re.compile(
     r"\b(?:recomendo|sugiro|encaminhe|encaminhar|an[aá]lise pelo escrit[oó]rio|"
     r"refer[eê]ncia geral|n[aã]o [eé] parecer|n[aã]o encontrei regra espec[ií]fica|"
-    r"a pesquisa n[aã]o encontrou)\b",
+    r"a pesquisa n[aã]o encontrou|n[aã]o encontrei|contexto autorizado|"
+    r"requer revis[aã]o|n[aã]o foi localizado|verifique se)\b",
     re.IGNORECASE,
 )
 
@@ -131,9 +132,14 @@ def _returned_articles(tool_calls):
 
 def _is_factual(sentence):
     normalized = _normalize(sentence)
-    if _CAVEAT.search(normalized) and not re.search(r"\d|r\$|%|art(?:igo)?\.?", normalized):
+    normalized_without_contract_codes = re.sub(
+        r"\bct-[a-z]{3}-\d+\b", "", normalized, flags=re.IGNORECASE
+    )
+    if _CAVEAT.search(normalized) and not re.search(
+        r"\d|r\$|%|art(?:igo)?\.?", normalized_without_contract_codes
+    ):
         return False
-    return bool(_FACTUAL.search(normalized))
+    return bool(_FACTUAL.search(normalized_without_contract_codes))
 
 
 def verify_answer(answer, tool_calls, *, source_ids=()):
@@ -152,11 +158,13 @@ def verify_answer(answer, tool_calls, *, source_ids=()):
 
     unverified = []
     sentences = _sentences(answer)
-    for sentence in sentences:
+    clean_sentences = _sentences(clean_answer)
+    for index, sentence in enumerate(sentences):
+        clean_sentence = clean_sentences[index] if index < len(clean_sentences) else ""
         markers = _MARKER.findall(sentence)
         missing_marker = any(source_id in invalid_markers for source_id in markers)
         if missing_marker:
-            unverified.append({"texto": sentence, "motivo": "fonte inexistente"})
+            unverified.append({"texto": clean_sentence, "motivo": "fonte inexistente"})
             continue
         if not _is_factual(sentence):
             continue
@@ -167,7 +175,7 @@ def verify_answer(answer, tool_calls, *, source_ids=()):
             reason = "afirmação sem fonte"
         else:
             continue
-        unverified.append({"texto": sentence, "motivo": reason})
+        unverified.append({"texto": clean_sentence, "motivo": reason})
 
     verification = {
         "status": "parcial" if unverified else "verificada",

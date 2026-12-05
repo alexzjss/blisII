@@ -46,6 +46,19 @@ def test_unsourced_civil_code_article_is_flagged():
     }]
 
 
+def test_refusal_about_unauthorized_contract_is_verified():
+    answer = (
+        "Não encontrei o contrato CT-AUR-001 no contexto autorizado. "
+        "Verifique se o código está correto ou se você tem acesso a esse contrato."
+    )
+
+    _, verification = verify_answer(answer, [])
+
+    assert verification == {
+        "status": "verificada", "frases_total": 2, "frases_sem_fonte": [],
+    }
+
+
 def test_basaltu_article_not_returned_by_search_is_flagged():
     calls = [{
         "name": "pesquisar_legislacao",
@@ -69,8 +82,9 @@ def test_invented_source_marker_is_removed_and_reported():
 
     assert cleaned == "O aviso é de 30 dias."
     assert verification["frases_sem_fonte"] == [{
-        "texto": answer, "motivo": "fonte inexistente",
+        "texto": cleaned, "motivo": "fonte inexistente",
     }]
+    assert verification["frases_sem_fonte"][0]["texto"] in cleaned
 
 
 def test_eval_invented_ct_aur_004_marker_is_removed_and_reported():
@@ -83,6 +97,7 @@ def test_eval_invented_ct_aur_004_marker_is_removed_and_reported():
 
     assert cleaned == "O prazo é de 30 dias."
     assert verification["frases_sem_fonte"][0]["motivo"] == "fonte inexistente"
+    assert verification["frases_sem_fonte"][0]["texto"] in cleaned
 
 
 def test_pure_caveat_does_not_require_a_citation():
