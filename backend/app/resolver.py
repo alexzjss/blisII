@@ -64,6 +64,191 @@ def _value(fact):
     return result if result is not None else {}
 
 
+def _as_days(value):
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        match = re.fullmatch(r"\s*(\d+)\s*(?:dias?)?\s*", value, re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _first_value(values, *keys):
+    for value in values:
+        for key in keys:
+            candidate = value.get(key)
+            if candidate is not None and candidate != "":
+                return candidate
+    return None
+
+
+def _summary_values(facts):
+    summaries = []
+    for fact in facts:
+        value = _value(fact)
+        summary = value.get("resumo", value.get("summary"))
+        if isinstance(summary, str) and summary.strip() and summary.strip() not in summaries:
+            summaries.append(summary.strip())
+    return summaries
+
+
+def _cure_days(values, summaries):
+    direct = _as_days(_first_value(values, "prazo_cura_dias", "cura_dias"))
+    if direct is not None:
+        return direct
+    for summary in summaries:
+        match = re.search(
+            r"(?:não\s+sanad[oa]|prazo\s+de\s+cura|prazo\s+para\s+sanar|saneamento)"
+            r"[^0-9]{0,40}(\d{1,3})\s*(?:\([^)]*\)\s*)?dias?",
+            summary,
+            re.IGNORECASE,
+        )
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _unit(values, summaries):
+    units = set()
+    for value in values:
+        raw = value.get("unidade", value.get("unit"))
+        normalized = _normalize(raw)
+        if normalized in ("corridos", "uteis"):
+            units.add(normalized)
+    for summary in summaries:
+        match = re.search(r"\bdias\s+(corridos|úteis|uteis)\b", summary, re.IGNORECASE)
+        if match:
+            units.add(_normalize(match.group(1)))
+    return next(iter(units)) if len(units) == 1 else None
+
+
+def _cap_base(limit):
+    normalized = _normalize(limit)
+    months = re.search(r"ultimos?\s+(\d+)\s*(?:\([^)]*\)\s*)?mes(?:es)?", normalized)
+    if months and ("pago" in normalized or "pagamento" in normalized):
+        return f"valor pago nos últimos {months.group(1)} meses"
+    installments = re.search(r"(\d+)\s*(?:\([^)]*\)\s*)?mensalidades", normalized)
+    if installments:
+        return f"{installments.group(1)} mensalidades"
+    invoices = re.search(r"(\d+)\s*(?:\([^)]*\)\s*)?ultimas?\s+faturas", normalized)
+    if invoices:
+        return f"{invoices.group(1)} últimas faturas"
+    if "valor anual do contrato" in normalized:
+        return "valor anual do contrato"
+    if "valor do contrato" in normalized:
+        return "valor do contrato"
+    if "valor do pedido" in normalized:
+        return "valor do pedido"
+    return None
+
+
+def _limit_number(value):
+    direct = value.get("valor")
+    if isinstance(direct, (int, float)) and not isinstance(direct, bool):
+        return direct
+    text = str(value.get("limite") or value.get("limit") or value.get("cap") or "")
+    match = re.search(r"R\$\s*([\d.]+)(?:,(\d{1,2}))?", text, re.IGNORECASE)
+    if not match:
+        return None
+    whole = int(match.group(1).replace(".", ""))
+    cents = int((match.group(2) or "0").ljust(2, "0"))
+    return whole + cents / 100
+
+
+def _structured_value(category, facts):
+    values = [_value(fact) for fact in facts]
+    summaries = _summary_values(facts)
+    if category == "rescisao":
+        notice = _as_days(_first_value(
+            values, "aviso_rescisao_dias", "aviso_dias", "notice_days"
+        ))
+        if notice is None:
+            for summary in summaries:
+                match = re.search(
+                    r"aviso\s+pr[eé]vio[^0-9]{0,35}(\d{1,3})\s*"
+                    r"(?:\([^)]*\)\s*)?dias?",
+                    summary,
+                    re.IGNORECASE,
+                )
+                if match:
+                    notice = int(match.group(1))
+                    break
+        multa = _first_value(values, "multa", "penalty")
+        if multa is None:
+            multa = next(
+                (
+                    summary for summary in summaries
+                    if re.search(r"\b(?:multa|penalidade)\b", summary, re.IGNORECASE)
+                ),
+                None,
+            )
+        return {
+            "prazo_cura_dias": _cure_days(values, summaries),
+            "aviso_rescisao_dias": notice,
+            "unidade": _unit(values, summaries),
+            "multa": str(multa) if multa is not None else None,
+            "resumo": "; ".join(summaries) or "Rescisão não localizada nos fatos extraídos.",
+        }
+    if category == "limitacao_responsabilidade":
+        if not values:
+            return {
+                "tipo": "nao_localizado",
+                "base": None,
+                "valor": None,
+                "resumo": "Limitação de responsabilidade não localizada nos fatos extraídos.",
+            }
+        selected = next(
+            (
+                value for value in reversed(values)
+                if any(value.get(key) not in (None, "", []) for key in (
+                    "limite", "limit", "cap", "base", "valor", "tipo",
+                ))
+            ),
+            values[-1],
+        )
+        limit = selected.get("limite") or selected.get("limit") or selected.get("cap")
+        limit_text = str(limit or "")
+        limit_summary = " ".join(summaries)
+        normalized_limit = _normalize(limit_text or limit_summary)
+        explicit_kind = selected.get("tipo")
+        if explicit_kind in ("teto", "sem_limite", "nao_localizado"):
+            kind = explicit_kind
+        elif any(term in normalized_limit for term in (
+            "sem limite", "sem teto", "ilimitada", "ilimitado", "nao ha limite",
+        )):
+            kind = "sem_limite"
+        elif (
+            limit_text or selected.get("base") or selected.get("valor") is not None
+            or any(term in _normalize(limit_summary) for term in (
+                "responsabilidade limitada", "limitada ao valor", "teto de responsabilidade",
+            ))
+        ):
+            kind = "teto"
+        else:
+            kind = "nao_localizado"
+        exceptions = []
+        for value in values:
+            exception = value.get("excecoes", value.get("exceptions"))
+            candidates = exception if isinstance(exception, list) else [exception]
+            for candidate in candidates:
+                if isinstance(candidate, str) and candidate.strip() and candidate.strip() not in exceptions:
+                    exceptions.append(candidate.strip())
+        summary = "; ".join(summaries)
+        if exceptions:
+            exception_summary = "Exceções: " + "; ".join(exceptions)
+            if exception_summary not in summary:
+                summary = f"{summary}; {exception_summary}" if summary else exception_summary
+        raw_base = selected.get("base")
+        return {
+            "tipo": kind,
+            "base": str(raw_base) if raw_base else _cap_base(limit_text),
+            "valor": _limit_number(selected),
+            "resumo": summary or "Limitação de responsabilidade não localizada nos fatos extraídos.",
+        }
+    return _value(facts[-1]) if facts else None
+
+
 def _normalize(value):
     normalized = unicodedata.normalize("NFD", str(value or "")).casefold()
     return " ".join(
@@ -104,8 +289,18 @@ def _conflict_value(category, value):
 def _has_conflict(category, facts):
     if category not in CONFLICT_SENSITIVE:
         return False
-    values = {_stable_value(_conflict_value(category, _value(fact))) for fact in facts}
-    return len(values) > 1
+    values = [_conflict_value(category, _value(fact)) for fact in facts]
+    if category == "renovacao":
+        values = [(value,) for value in values]
+    for index in range(max((len(value) for value in values), default=0)):
+        known_values = {
+            _stable_value(value[index])
+            for value in values
+            if index < len(value) and value[index] not in (None, "", [])
+        }
+        if len(known_values) > 1:
+            return True
+    return False
 
 
 def _notice_days(value):
@@ -238,19 +433,17 @@ def resolve(contract, documents, facts, links):
         applied.append((effective_date, str(did), amendment))
 
     applied.sort(key=lambda row: (row[0], row[1]))
-    grouped_dates: dict[date, dict[str, set[str]]] = {}
+    grouped_dates: dict[date, dict[str, list]] = {}
     for effective_date, _, document in applied:
         did = _document_id(document)
         for fact in fact_by_doc.get(did, []):
             category = _get(fact, "category", _get(fact, "categoria"))
             if category not in CATEGORIES:
                 continue
-            grouped_dates.setdefault(effective_date, {}).setdefault(category, set()).add(
-                _stable_value(_conflict_value(category, _value(fact)))
-            )
+            grouped_dates.setdefault(effective_date, {}).setdefault(category, []).append(fact)
     for when, by_category in grouped_dates.items():
-        for category, values in by_category.items():
-            if category in CONFLICT_SENSITIVE and len(values) > 1:
+        for category, category_facts in by_category.items():
+            if _has_conflict(category, category_facts):
                 conflicts[category].append(
                     f"Conflito entre aditivos com vigência em {when.isoformat()}"
                 )
@@ -303,6 +496,8 @@ def resolve(contract, documents, facts, links):
     output = {}
     for category in CATEGORIES:
         rule = ResolvedRule(ignored=list(ignored_global))
+        if category in ("rescisao", "limitacao_responsabilidade"):
+            rule.value = _structured_value(category, [])
         chain: list[dict] = []
         base_facts = []
         if base:
@@ -318,7 +513,11 @@ def resolve(contract, documents, facts, links):
             ))
             fact = base_facts[-1]
             chain.extend(_evidence(base, item) for item in base_facts)
-            rule.value = _value(fact)
+            rule.value = (
+                _structured_value(category, base_facts)
+                if category in ("rescisao", "limitacao_responsabilidade")
+                else _value(fact)
+            )
             if any(not _get(item, "quote_verified", False) for item in base_facts):
                 rule.gap_reason = "Trecho citado não foi localizado no texto da página."
 
@@ -337,7 +536,11 @@ def resolve(contract, documents, facts, links):
             fact = candidates[-1]
             chain.extend(_evidence(amendment, item) for item in candidates)
             applicable_facts.extend(candidates)
-            rule.value = _value(fact)
+            rule.value = (
+                _structured_value(category, candidates)
+                if category in ("rescisao", "limitacao_responsabilidade")
+                else _value(fact)
+            )
             if _has_conflict(category, candidates):
                 conflicts[category].append("Conflito entre fatos do aditivo.")
             if any(not _get(item, "quote_verified", False) for item in candidates):

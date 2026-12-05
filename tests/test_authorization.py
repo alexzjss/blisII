@@ -215,6 +215,57 @@ def test_client_only_gets_published_data_and_cannot_view_internal_company_docs(s
     assert client.get(f"/api/documents/{ids['doc_b_internal']}/source").status_code == 404
 
 
+def test_agent_tools_expose_structured_rescision_and_liability_values(scoped_api):
+    _, db, ids, client_b = scoped_api
+    lawyer = db.query(User).filter_by(email="advogado@example.test").one()
+    run = db.query(AnalysisRun).filter_by(contract_id=ids["contract_b"]).one()
+    values = {
+        "rescisao": {
+            "prazo_cura_dias": 15,
+            "aviso_rescisao_dias": 30,
+            "unidade": "corridos",
+            "multa": "multa de 10% do saldo devedor",
+            "resumo": "Rescisão imotivada mediante aviso.",
+        },
+        "limitacao_responsabilidade": {
+            "tipo": "teto",
+            "base": "valor anual do contrato",
+            "valor": 100000.0,
+            "resumo": "Responsabilidade limitada ao valor anual.",
+        },
+    }
+    for category, value in values.items():
+        finding = Finding(
+            contract_id=ids["contract_b"],
+            run_id=run.id,
+            category=category,
+            value_json=value,
+            status="aguardando_revisao",
+            evidence_json=[],
+        )
+        db.add(finding)
+        db.flush()
+        db.add(Publication(
+            contract_id=ids["contract_b"],
+            category=category,
+            finding_id=finding.id,
+            value_json=value,
+            evidence_json=[],
+            status="publicado",
+            published_by=lawyer.id,
+        ))
+    db.commit()
+
+    portfolio = execute_tool(db, client_b, "listar_carteira", {})
+    contract = next(row for row in portfolio if row["code"] == "CT-HOR-001")
+    for category, value in values.items():
+        assert contract["categorias"][category]["valor"] == value
+        rule = execute_tool(db, client_b, "consultar_regra", {
+            "contrato": "CT-HOR-001", "categoria": category,
+        })
+        assert rule["valor"] == value
+
+
 def test_logout_does_not_require_a_response_query_parameter(scoped_api):
     client, _, _, _ = scoped_api
     response = client.post("/api/auth/logout")

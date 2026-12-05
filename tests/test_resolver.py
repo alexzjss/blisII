@@ -168,6 +168,24 @@ def test_same_date_amendment_conflict_requires_review():
     assert "Conflito entre aditivos" in rule.gap_reason
 
 
+def test_numeric_facts_conflict_only_on_different_explicit_values():
+    facts = base_facts()
+    facts[2] = fact(
+        "base", "aviso_nao_renovacao", {"dias": 30, "unidade": None},
+        clause="Cláusula 3.1",
+    )
+    facts.append(fact(
+        "base", "aviso_nao_renovacao", {"dias": 30, "unidade": "corridos"},
+        clause="Cláusula 3.2",
+    ))
+
+    rule = resolve_all([doc("base", "contrato")], facts)["aviso_nao_renovacao"]
+
+    assert rule.status == "aguardando_revisao"
+    assert rule.value["dias"] == 30
+    assert "Conflito" not in (rule.gap_reason or "")
+
+
 def test_missing_clause_is_a_review_gap():
     result = resolve_all([doc("base", "contrato")], [])
     rule = result["rescisao"]
@@ -205,11 +223,93 @@ def test_descriptive_facts_from_distinct_clauses_keep_all_evidence_without_confl
     for category in ("rescisao", "limitacao_responsabilidade"):
         rule = result[category]
         assert rule.status == "aguardando_revisao"
+        assert rule.calculation is None
         assert {row["clause_ref"] for row in rule.evidence} == (
             {"Cláusula 5.1", "Cláusula 5.2"}
             if category == "rescisao"
             else {"Cláusula 9.1", "Cláusula 9.2"}
         )
+    assert result["rescisao"].value == {
+        "prazo_cura_dias": None,
+        "aviso_rescisao_dias": 30,
+        "unidade": None,
+        "multa": None,
+        "resumo": "Rescisão imotivada mediante aviso; Rescisão por inadimplemento após notificação",
+    }
+    assert result["limitacao_responsabilidade"].value == {
+        "tipo": "teto",
+        "base": None,
+        "valor": 100000.0,
+        "resumo": "Limite financeiro; Exceção por dolo; Exceções: dolo",
+    }
+
+
+def test_descriptive_rules_use_amendment_precedence_without_conflicts():
+    amendment = doc("aditivo", "aditivo", "2024-06-01", amendment_number=1)
+    facts = base_facts() + [
+        fact("aditivo", "rescisao", {
+            "resumo": "Rescisão com aviso prévio de 60 dias corridos",
+            "aviso_dias": 60,
+        }, clause="Cláusula Primeira"),
+        fact("aditivo", "limitacao_responsabilidade", {
+            "resumo": "Responsabilidade ilimitada",
+            "limite": "sem limite",
+        }, clause="Cláusula Segunda"),
+    ]
+    result = resolve_all([doc("base", "contrato"), amendment], facts)
+
+    assert result["rescisao"].value["aviso_rescisao_dias"] == 60
+    assert result["rescisao"].value["unidade"] == "corridos"
+    assert result["rescisao"].status == "aguardando_revisao"
+    assert result["limitacao_responsabilidade"].value["tipo"] == "sem_limite"
+    assert result["limitacao_responsabilidade"].status == "aguardando_revisao"
+
+
+def test_rescisao_extracts_cure_period_without_calculating_dates():
+    result = resolve_all([doc("base", "contrato")], [
+        fact("base", "rescisao", {
+            "resumo": "Rescisão por descumprimento não sanado em 15 dias após notificação.",
+            "aviso_dias": 30,
+        }, clause="Cláusula 5.1"),
+    ])
+
+    rule = result["rescisao"]
+    assert rule.value["prazo_cura_dias"] == 15
+    assert rule.value["aviso_rescisao_dias"] == 30
+    assert rule.calculation is None
+
+
+def test_rescisao_preserves_multa_text_from_summary():
+    summary = (
+        "Rescisão imotivada mediante aviso prévio de 30 dias corridos e "
+        "multa equivalente a 10% do saldo devedor."
+    )
+    rule = resolve_all([doc("base", "contrato")], [
+        fact("base", "rescisao", {"resumo": summary, "aviso_dias": 30}),
+    ])["rescisao"]
+
+    assert rule.value["multa"] == summary
+    assert rule.value["aviso_rescisao_dias"] == 30
+    assert rule.value["unidade"] == "corridos"
+
+
+def test_limitacao_normalizes_last_twelve_months_basis():
+    result = resolve_all([doc("base", "contrato")], [
+        fact("base", "limitacao_responsabilidade", {
+            "resumo": "A responsabilidade fica limitada aos valores pagos.",
+            "limite": "valor total pago nos últimos 12 (doze) meses",
+            "excecoes": [],
+        }, clause="Cláusula 9.1"),
+    ])
+
+    rule = result["limitacao_responsabilidade"]
+    assert rule.value == {
+        "tipo": "teto",
+        "base": "valor pago nos últimos 12 meses",
+        "valor": None,
+        "resumo": "A responsabilidade fica limitada aos valores pagos.",
+    }
+    assert rule.calculation is None
 
 
 def test_ocr_evidence_forces_manual_review():
