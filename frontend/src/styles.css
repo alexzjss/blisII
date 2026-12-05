@@ -95,7 +95,7 @@ tbody tr:hover { background: var(--surface-soft); }
 .btn-outline:hover { border-color: var(--line); background: var(--surface-soft); }
 .btn-quiet { color: var(--muted); background: transparent; padding: 8px; }
 .btn-danger { color: var(--warning); background: var(--surface-soft); }
-.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 35px; height: 35px; border: 1px solid var(--line); background: white; color: var(--ink); border-radius: 9px; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 35px; height: 35px; border: 1px solid var(--control); background: var(--surface); color: var(--ink); border-radius: 9px; }
 .panel { padding: 24px; }
 .panel h2 { font-size: 18px; margin: 0 0 14px; }
 .company-grid { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }

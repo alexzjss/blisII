@@ -8,9 +8,9 @@
 .extension-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .extension-list li:last-child { border-bottom: 0; }
 .extension-list a, .deadline-item a { font-weight: 700; }
-.extension-dialog { width: min(680px, calc(100vw - 36px)); max-height: calc(100dvh - 36px); padding: 0; border: 1px solid var(--line); border-radius: 15px; color: var(--ink); background: white; box-shadow: 0 16px 45px color-mix(in srgb, var(--navigation) 8%, transparent); }
+.extension-dialog { width: min(680px, calc(100vw - 36px)); max-height: calc(100dvh - 36px); padding: 0; border: 1px solid var(--line); border-radius: 15px; color: var(--ink); background: var(--surface); box-shadow: 0 16px 45px color-mix(in srgb, var(--navigation) 8%, transparent); }
 .extension-dialog::backdrop { background: color-mix(in srgb, var(--navigation) 55%, transparent); }
-.extension-dialog-header { position: sticky; z-index: 1; top: 0; background: white; border-bottom: 1px solid var(--line); padding: 16px 22px; align-items: center; }
+.extension-dialog-header { position: sticky; z-index: 1; top: 0; background: var(--surface); border-bottom: 1px solid var(--line); padding: 16px 22px; align-items: center; }
 .extension-dialog-header h2 { margin: 0; }
 .extension-dialog-body { padding: 18px 22px; }
 .extension-drawer { margin: 0 0 0 auto; max-height: 100dvh; height: 100dvh; border-radius: 15px 0 0 15px; }
