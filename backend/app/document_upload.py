@@ -20,10 +20,10 @@ def validate_pdf_format(filename, content_type):
         raise HTTPException(status_code=400, detail="Envie um arquivo PDF.")
 
 
-async def enqueue_upload(db, user, contract, file, kind, formal_status, effective_date, visibility,
-                         *, populate_contract=False, storage_factory=storage_backend):
+def enqueue_upload(db, user, contract, file, kind, formal_status, effective_date, visibility,
+                   *, populate_contract=False, storage_factory=storage_backend):
     filename = Path(file.filename or "documento.pdf").name
-    content = await file.read()
+    content = file.file.read()
     validate_pdf_format(filename, file.content_type)
     sha = hashlib.sha256(content).hexdigest()
     key = f"companies/{contract.company_id}/contracts/{contract.id}/{sha}.pdf"

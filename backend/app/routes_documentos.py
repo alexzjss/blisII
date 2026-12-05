@@ -239,7 +239,7 @@ def classify_documents(
 
 
 @router.post("/confirmar")
-async def confirm_documents(
+def confirm_documents(
     batch: ConfirmationBatch,
     db: Session = Depends(get_db),
     user: User = Depends(editors),
@@ -266,12 +266,12 @@ async def confirm_documents(
         }
         file = UploadFile(io.BytesIO(content), filename=filename)
         if contract is None:
-            contract, document = await create_contract_record(
+            contract, document = create_contract_record(
                 db, user, company, title=item.novo_contrato.title, supplier=item.novo_contrato.supplier,
                 file=file, **fields,
             )
         else:
-            document = await enqueue_upload(db, user, contract, file, **fields)
+            document = enqueue_upload(db, user, contract, file, **fields)
         results.append({"sha256": item.sha256, "document_id": document.id, "contrato_id": contract.id,
                         "status": document.processing_status})
     db.commit()

@@ -3,8 +3,10 @@ import io
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
+from threading import Event
 
 import pytest
 from reportlab.pdfgen import canvas
@@ -13,7 +15,7 @@ from backend.app import extraction
 from backend.app.classification_cache import TTL_SECONDS
 from backend.app.models import AuditEvent, Contract, Document, Supplier
 from backend.app.routes_documentos import PROMPT
-from backend.app.storage import storage_backend
+from backend.app.storage import LocalStorage, storage_backend
 from backend.app.worker import SECURITY_ALERT_REASON
 from test_contratos import auth, demo
 
@@ -232,3 +234,29 @@ def test_confirmation_rejects_expired_cache_and_cliente_is_forbidden(demo, contr
     os.utime(cached, (expired, expired))
     assert api.post(path, headers=auth(lawyer), json=payload).status_code == 404
     assert not cached.exists()
+
+
+def test_new_contract_confirmation_keeps_event_loop_responsive(demo, monkeypatch):
+    api, _, aurora, _, lawyer, *_ = demo
+    stub_bedrock(monkeypatch)
+    item, = classify(api, lawyer, demo_pdf("alfa-minuta-90.pdf")).json()
+    payload = {"itens": [{"sha256": item["sha256"], "novo_contrato": {"company_id": aurora.id},
+                          "tipo": "minuta", "formalizado": False, "visibilidade": "interno"}]}
+    started = Event()
+    finish = Event()
+    original_put = LocalStorage.put
+
+    def blocking_put(storage, key, content):
+        started.set()
+        assert finish.wait(timeout=10)
+        return original_put(storage, key, content)
+
+    monkeypatch.setattr(LocalStorage, "put", blocking_put)
+    with ThreadPoolExecutor() as executor:
+        confirmation = executor.submit(api.post, "/api/documents/confirmar", headers=auth(lawyer), json=payload)
+        try:
+            assert started.wait(timeout=5)
+            assert executor.submit(api.get, "/api/health").result(timeout=2).status_code == 200
+        finally:
+            finish.set()
+        assert confirmation.result(timeout=5).status_code == 200
