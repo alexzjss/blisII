@@ -142,6 +142,26 @@ def test_foreign_code_is_indistinguishable_from_unknown_code(demo, contracts, mo
     assert items[0]["campos_pendentes"] == items[1]["campos_pendentes"]
 
 
+def test_historical_codes_match_only_assigned_contracts(demo, contracts, monkeypatch):
+    api, _, _, _, lawyer, admin, _ = demo
+    local, foreign = contracts
+    stub_bedrock(monkeypatch)
+    for contract, new_code in [(local, "CT-AUR-010"), (foreign, "CT-HOR-010")]:
+        api.patch(f"/api/contracts/{contract.id}", headers=auth(admin),
+                  json={"code": new_code}).raise_for_status()
+
+    own, other = classify(api, lawyer, demo_pdf("alfa-aditivo-1.pdf"), (
+        "externo.pdf", pdf_with_text(foreign.code, "Alfa Logística Ltda."),
+    )).json()
+
+    assert own["contrato_sugerido"]["id"] == local.id
+    assert own["contrato_sugerido"]["codigo"] == "CT-AUR-010"
+    assert own["contrato_sugerido"]["confianca"] == "alta"
+    assert own["evidencias"]["codigo_referenciado"]["trecho"] == local.code
+    assert other["contrato_sugerido"] is None
+    assert "codigo_referenciado" not in other["evidencias"]
+
+
 def test_llm_only_match_and_unverified_quote(demo, contracts, monkeypatch):
     api, _, _, _, lawyer, *_ = demo
     local, _ = contracts

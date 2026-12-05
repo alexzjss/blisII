@@ -143,30 +143,36 @@ def _model_fields(pages):
 
 
 def _contract_match(rows, codes, supplier_matches, fields):
-    code_rows = [row for row in rows if row[0].code in codes]
-    if codes and not code_rows:
-        return None
-    if code_rows:
-        code_suppliers = [row for row in code_rows if row[0].supplier_id in supplier_matches]
-        matches = code_suppliers or code_rows
-        confidence, reason = "alta", "Código referenciado no documento."
-    else:
-        code = fields.get("codigo_referenciado")
-        if code:
-            matches = [row for row in rows if row[0].code == code]
-            confidence, reason = "baixa", "Correspondência pela classificação da IA."
-        elif supplier_matches:
-            matches = [row for row in rows if row[0].supplier_id in supplier_matches]
-            confidence, reason = "media", "Fornecedor identificado no documento."
+    model_code = fields.get("codigo_referenciado")
+    referenced = codes or ({model_code} if model_code else set())
+    matched_codes = {}
+    if referenced:
+        matches = []
+        for row in rows:
+            contract = row[0]
+            code = next((code for code in (contract.code, *(contract.previous_codes or []))
+                         if code in referenced), None)
+            if code:
+                matched_codes[contract.id] = code
+                matches.append(row)
+        if codes:
+            code_suppliers = [row for row in matches if row[0].supplier_id in supplier_matches]
+            matches = code_suppliers or matches
+            confidence, reason = "alta", "Código referenciado no documento."
         else:
-            name = extraction.normalize_text(fields.get("fornecedor"))
-            matches = [row for row in rows if name and row[2] and extraction.normalize_text(row[2].name) == name]
             confidence, reason = "baixa", "Correspondência pela classificação da IA."
+    elif supplier_matches:
+        matches = [row for row in rows if row[0].supplier_id in supplier_matches]
+        confidence, reason = "media", "Fornecedor identificado no documento."
+    else:
+        name = extraction.normalize_text(fields.get("fornecedor"))
+        matches = [row for row in rows if name and row[2] and extraction.normalize_text(row[2].name) == name]
+        confidence, reason = "baixa", "Correspondência pela classificação da IA."
     if len(matches) != 1:
-        return None
+        return None, None
     contract, company, _ = matches[0]
     return {"id": contract.id, "codigo": contract.code, "empresa": company,
-            "confianca": confidence, "motivo": reason}
+            "confianca": confidence, "motivo": reason}, matched_codes.get(contract.id)
 
 
 def _classify_file(user, file, rows):
@@ -202,14 +208,14 @@ def _classify_file(user, file, rows):
                         if (quote := _supplier_evidence(pages, supplier, cnpjs))}
 
     fields, evidence, reasons = _model_fields(pages)
-    match = _contract_match(rows, codes, supplier_matches, fields)
+    match, referenced_code = _contract_match(rows, codes, supplier_matches, fields)
     if len(supplier_matches) == 1:
         supplier_id, quote = next(iter(supplier_matches.items()))
         fields["fornecedor"] = suppliers[supplier_id].name
         evidence["fornecedor"] = quote
     if match and match["confianca"] == "alta":
-        evidence["codigo_referenciado"] = _evidence(pages, match["codigo"])
-    elif not match or fields.get("codigo_referenciado") != match["codigo"]:
+        evidence["codigo_referenciado"] = _evidence(pages, referenced_code)
+    elif not referenced_code:
         evidence.pop("codigo_referenciado", None)
     item["sugestao"].update({field: fields.get(field) for field in SUGGESTION_FIELDS})
     item.update(evidencias=evidence, contrato_sugerido=match, novo_contrato=match is None)
