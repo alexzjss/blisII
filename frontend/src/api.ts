@@ -4,7 +4,7 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
   const response = await fetch(`/api${path}`, { ...init, headers, credentials: "same-origin" });
   if (!response.ok) {
     const message = await response.json().catch(() => ({}));
-    throw new Error(message.detail || "Não foi possível concluir esta ação.");
+    throw new Error(typeof message.detail === "string" ? message.detail : "Não foi possível concluir esta ação.");
   }
   if (response.status === 204) return undefined as T;
   return response.json();

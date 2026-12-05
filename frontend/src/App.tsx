@@ -1,7 +1,7 @@
-import { FormEvent, ReactNode, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertCircle, ArrowLeft, ArrowRight, Building2, Check, CheckCircle2,
+  AlertCircle, ArrowLeft, ArrowRight, Building2, CalendarClock, Check, CheckCircle2,
   ChevronRight, CircleHelp, Clock3, Download, FileCheck2, FileText, LoaderCircle,
   LogOut, MessageSquareText, Send, ShieldCheck, Sparkles, UploadCloud,
 } from "lucide-react";
@@ -9,13 +9,14 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, usePa
 import { api, categoryNames, moneyDate } from "./api";
 
 type User = { id: number; email: string; name: string; role: "advogado" | "cliente" | "admin"; company_id: number | null };
-type Evidence = { id: string; document_id: number; document_title: string; page: number; clause_ref: string; quote: string; quote_verified: boolean };
+type Evidence = { id: string; document_id: number; document_title: string; document_kind?: string; page: number; clause_ref: string; quote: string; quote_verified: boolean };
 type Rule = { value: any; status: string; evidence_count: number; evidence: Evidence[]; gap_reason?: string | null; calculation?: any };
 type ContractRow = {
   id: number; company_id: number; code: string; supplier: string; title: string; end_date: string | null;
   deadline?: string | null; rules: Record<string, Rule> & { atualizacao_em_revisao: boolean; alterado: boolean };
 };
-type ChatResult = { answer: string; citations: Evidence[]; trace: any[]; suggest_question: boolean };
+type ToolCall = { name: string; args: Record<string, unknown>; result: unknown };
+type ChatResult = { answer: string; citations: Evidence[]; trace: ToolCall[]; suggest_question: boolean };
 
 const landing = (user: User) => user.role === "cliente" ? "/portal" : user.role === "admin" ? "/admin" : "/clientes";
 const cx = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(" ");
@@ -85,6 +86,7 @@ function App() {
 }
 
 function Header({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const logout = useMutation({ mutationFn: async () => onLogout() });
   return (
     <header className="topbar">
       <Link to={landing(user)} className="brand" aria-label="Klauz, início">
@@ -109,7 +111,8 @@ function Header({ user, onLogout }: { user: User; onLogout: () => void }) {
       </nav>
       <div className="top-actions">
         <span className="user-pill">{user.name}</span>
-        <button className="icon-btn" onClick={onLogout} title="Sair" aria-label="Sair"><LogOut size={16} /></button>
+        <button className="icon-btn" onClick={() => logout.mutate()} disabled={logout.isPending} title="Sair" aria-label="Sair"><LogOut size={16} /></button>
+        {logout.isError && <p className="alert error logout-error" role="alert">Não foi possível sair. Tente novamente.</p>}
       </div>
     </header>
   );
@@ -219,56 +222,62 @@ function CompanyCard({ company, questions }: { company: any; questions: any[] })
 
 function CompanyPage() {
   const { id = "" } = useParams();
-  return <Portfolio companyId={id} title="Carteira de contratos" isClient={false} />;
+  return <Portfolio companyId={id} isClient={false} />;
 }
 
 function PortalPage({ user }: { user: User }) {
-  return <Portfolio companyId={String(user.company_id || "")} title="Contratos da sua empresa" isClient />;
+  return <Portfolio companyId={String(user.company_id || "")} isClient />;
 }
 
-function Portfolio({ companyId, title, isClient }: { companyId: string; title: string; isClient: boolean }) {
+function Portfolio({ companyId, isClient }: { companyId: string; isClient: boolean }) {
+  const companies = useQuery<{ id: number; name: string }[]>({ queryKey: ["companies"], queryFn: () => api("/companies") });
   const contracts = useQuery<ContractRow[]>({
     queryKey: ["contracts", companyId], queryFn: () => api(`/companies/${companyId}/contracts`),
     enabled: Boolean(companyId), refetchInterval: 4_000,
   });
-  const questions = useQuery<any[]>({ queryKey: ["questions"], queryFn: () => api("/questions") });
   const rows = contracts.data || [];
-  const autoRenew = rows.filter((row) => renewalValue(row.rules.renovacao?.value) === true).length;
+  const company = companies.data?.find((item) => String(item.id) === companyId);
+  const today = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
   const upcoming = rows.filter((row) => {
     if (!row.deadline) return false;
-    const days = (new Date(`${row.deadline}T12:00:00Z`).getTime() - Date.now()) / 86_400_000;
+    const days = (Date.parse(`${row.deadline}T00:00:00Z`) - today) / 86_400_000;
     return days >= 0 && days <= 90;
   }).length;
   const pending = rows.filter((row) => row.rules.atualizacao_em_revisao).length;
-  const openQuestions = questions.data?.filter((item) => item.status === "aberta").length || 0;
+  const reviews = rows.reduce((count, row) => count + Object.keys(categoryNames).filter((category) =>
+    ["aguardando_revisao", "revisao_necessaria"].includes(row.rules[category]?.status)).length, 0);
   if (contracts.isLoading) return <LoadingState />;
   if (contracts.error) return <ErrorState error={contracts.error as Error} />;
   return <>
-    <div className="page-intro">
-      <div><span className="eyebrow">{isClient ? "Portal da empresa" : "Visão do escritório"}</span><h1>{title}</h1><p className="subtitle">{isClient ? "Conclusões publicadas pelo escritório, com acesso às fontes compartilhadas." : "Visão atualizada das regras, prazos e pendências de revisão."}</p></div>
-      {!isClient && <Link className="btn btn-primary" to="/duvidas"><CircleHelp size={16} /> Caixa de dúvidas</Link>}
+    {!isClient && <Link className="breadcrumb" to="/clientes"><ArrowLeft size={14} /> Carteira de clientes</Link>}
+    <section className="portfolio-hero">
+      <div>
+        <span className="eyebrow">{isClient ? "Portal da empresa" : "Carteira de contratos"}{company && ` · ${company.name}`}</span>
+        <h1>{isClient ? "Conclusões contratuais" : "Visão da carteira"}</h1>
+        <p>{isClient ? "Consulte regras publicadas pelo escritório e confira as fontes de cada conclusão." : "Acompanhe os prazos de aviso, revise os achados e publique regras para a empresa."}</p>
+      </div>
+      <Link className="btn btn-gold" to={isClient ? "/chat" : "/duvidas"}>{isClient ? <Sparkles size={17} /> : <CircleHelp size={17} />}{isClient ? "Perguntar à IA" : "Caixa de dúvidas"}</Link>
+    </section>
+    {isClient && pending > 0 && <div className="alert review-banner" role="status"><Clock3 size={20} /><div><strong>Atualização em revisão pelo escritório</strong><p>{pending === 1 ? "Um contrato tem atualização em análise." : `${pending} contratos têm atualizações em análise.`} As conclusões abaixo são as últimas publicadas.</p></div></div>}
+    <div className={cx("grid kpi-grid", isClient && "client-kpis")}>
+      <Kpi icon={<FileText size={18} />} label="Contratos na carteira" value={rows.length} note="Nesta empresa" />
+      <Kpi icon={<CalendarClock size={18} />} label="Prazos nos próximos 90 dias" value={upcoming} note="Data-limite do aviso" />
+      {!isClient && <Kpi icon={<FileCheck2 size={18} />} label="Revisões pendentes" value={reviews} note="Achados que precisam do escritório" />}
+      <Kpi icon={<Clock3 size={18} />} label="Atualizações em revisão" value={pending} note="Contratos com pendências" />
     </div>
-    <div className="grid kpi-grid">
-      <Kpi label="Contratos na carteira" value={rows.length} note="Empresas atribuídas" />
-      <Kpi label="Renovação automática" value={autoRenew} note={`de ${rows.length} contratos`} />
-      <Kpi label="Avisos nos próximos 90 dias" value={upcoming} note="Prazo calculado em dias corridos" />
-      <Kpi label={isClient ? "Atualizações em revisão" : "Revisões pendentes"} value={pending} note={isClient ? "Aguardando o escritório" : "Ação necessária"} />
-      <Kpi label="Dúvidas abertas" value={openQuestions} note="Aguardando retorno" />
-    </div>
-    {isClient && pending > 0 && <div className="alert"><Clock3 size={16} style={{ verticalAlign: "middle", marginRight: 8 }} />Há uma atualização em revisão pelo escritório. A regra publicada pode não estar atual.</div>}
     <section className="card table-card">
-      <div className="section-heading"><h2>Regras contratuais</h2><span className="muted" style={{ fontSize: 12 }}>{rows.length} contratos</span></div>
+      <div className="section-heading"><div><h2>{isClient ? "Conclusões publicadas" : "Regras contratuais"}</h2><p className="subtitle">Abra um contrato para ver {isClient ? "as fontes compartilhadas" : "a cadeia de evidências"}.</p></div><span className="badge badge-blue">{rows.length} {rows.length === 1 ? "contrato" : "contratos"}</span></div>
       {!rows.length ? <EmptyState title="Nenhum contrato disponível" detail="Quando o escritório compartilhar uma conclusão, ela aparecerá nesta carteira." /> : <div className="table-wrap">
         <table><thead><tr><th>Fornecedor / contrato</th><th>Renovação automática</th><th>Aviso para não renovar</th><th>Data-limite do aviso</th><th>Situação</th><th>Fontes</th></tr></thead>
-          <tbody>{rows.map((row) => <PortfolioRow key={row.id} row={row} />)}</tbody>
+          <tbody>{rows.map((row) => <PortfolioRow key={row.id} row={row} isClient={isClient} />)}</tbody>
         </table>
       </div>}
     </section>
   </>;
 }
 
-function Kpi({ label, value, note }: { label: string; value: number; note: string }) {
-  return <div className="card kpi-card"><span className="kpi-label">{label}</span><strong className="kpi-value">{value}</strong><span className="kpi-note">{note}</span></div>;
+function Kpi({ icon, label, value, note }: { icon: ReactNode; label: string; value: number; note: string }) {
+  return <div className="card kpi-card"><span className="kpi-icon" aria-hidden="true">{icon}</span><div><span className="kpi-label">{label}</span><strong className="kpi-value">{value}</strong><span className="kpi-note">{note}</span></div></div>;
 }
 
 function renewalValue(value: any) {
@@ -291,18 +300,18 @@ function StatusBadge({ status, pending }: { status: string; pending: boolean }) 
   return <span className="badge badge-gray">Sem publicação</span>;
 }
 
-function PortfolioRow({ row }: { row: ContractRow }) {
+function PortfolioRow({ row, isClient }: { row: ContractRow; isClient: boolean }) {
   const renewal = renewalValue(row.rules.renovacao?.value);
   const notice = row.rules.aviso_nao_renovacao?.value;
   const rowPending = row.rules.atualizacao_em_revisao;
   const status = row.rules.aviso_nao_renovacao?.status || row.rules.renovacao?.status || "sem_publicacao";
   const sourceCount = row.rules.aviso_nao_renovacao?.evidence_count || row.rules.renovacao?.evidence_count || 0;
   return <tr className={cx(rowPending && "changed-row")}>
-    <td><Link className="contract-link" to={`/contratos/${row.id}`}>{row.supplier}<br /><span className="muted">{row.code} · {row.title}</span></Link>{row.rules.alterado && <span className="changed-mark">alterado</span>}</td>
-    <td><span className={renewal === null ? "muted" : "strong"}>{renewal === null ? "Em revisão" : renewal ? "Sim" : "Não"}</span></td>
-    <td>{noticeText(notice)}</td>
+    <td><Link className="contract-link" to={`/contratos/${row.id}`}>{row.supplier} <ChevronRight size={14} /><br /><span className="muted">{row.code} · {row.title}</span></Link>{!isClient && row.rules.alterado && <span className="changed-mark">alterado</span>}</td>
+    <td><span className={renewal === null ? "muted" : "strong"}>{renewal === null ? "—" : renewal ? "Sim" : "Não"}</span></td>
+    <td className="strong">{noticeText(notice)}</td>
     <td><span className="strong">{row.deadline ? dateLabel(row.deadline) : "—"}</span></td>
-    <td><StatusBadge status={status} pending={rowPending} /></td>
+    <td><StatusBadge status={status} pending={false} />{rowPending && <span className="row-review"><Clock3 size={12} /> {isClient ? "Atualização em revisão" : "Atualização pendente"}</span>}</td>
     <td><span className="muted">{sourceCount ? `${sourceCount} ${sourceCount === 1 ? "fonte" : "fontes"}` : "—"}</span></td>
   </tr>;
 }
@@ -321,29 +330,80 @@ function ContractPage({ user }: { user: User }) {
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["contract", id] });
     queryClient.invalidateQueries({ queryKey: ["contracts"] });
+    queryClient.invalidateQueries({ queryKey: ["history", id] });
   };
   const tabs = isClient ? ["Resumo", "Documentos", "Histórico"] : ["Resumo", "Achados", "Documentos", "Histórico"];
+  const processing = !isClient && contract.documents?.some((doc: any) => ["pendente", "processando"].includes(doc.processing_status));
+  const latestRun = contract.findings?.[0]?.run_id;
+  const findings = contract.findings?.filter((item: any) => item.run_id === latestRun) || [];
   return <>
     <div className="detail-hero">
-      <div><Link to={isClient ? "/portal" : `/clientes/${contract.company_id}`} className="muted" style={{ fontSize: 12 }}><ArrowLeft size={13} style={{ verticalAlign: "middle" }} /> Voltar à carteira</Link><div className="detail-code" style={{ marginTop: 14 }}>{contract.code} · {contract.supplier}</div><h1>{contract.title}</h1><p className="subtitle">Vigência: {dateLabel(contract.start_date)} a {dateLabel(contract.end_date)}</p></div>
-      <Link className="btn btn-outline" to={`/chat?contract_id=${contract.id}`}><Sparkles size={16} /> Perguntar à IA</Link>
+      <div><Link to={isClient ? "/portal" : `/clientes/${contract.company_id}`} className="breadcrumb"><ArrowLeft size={13} /> Voltar à carteira</Link><div className="detail-code">{contract.code} · {contract.supplier}</div><h1>{contract.title}</h1><p className="subtitle">Vigência: {dateLabel(contract.start_date)} a {dateLabel(contract.end_date)}</p></div>
+      <div className="detail-actions">
+        <Link className="btn btn-outline" to={`/chat?contract_id=${contract.id}`}><Sparkles size={16} /> Perguntar à IA</Link>
+        {!isClient && <button className="btn btn-gold" onClick={() => setTab("Documentos")}><UploadCloud size={16} /> Enviar documento</button>}
+      </div>
     </div>
-    {contract.rules?.atualizacao_em_revisao && <div className="alert" style={{ marginTop: 20 }}><Clock3 size={15} style={{ verticalAlign: "middle", marginRight: 7 }} />Atualização em revisão pelo escritório — a regra publicada pode não estar atual.</div>}
+    {contract.rules?.atualizacao_em_revisao && isClient && <div className="alert review-banner" role="status"><Clock3 size={20} /><div><strong>Atualização em revisão pelo escritório</strong><p>As conclusões abaixo são as últimas publicadas.</p></div></div>}
+    {processing && <div className="alert review-banner" role="status"><LoaderCircle size={19} className="animate-spin" /><div><strong>Documento em processamento</strong><p>Os dados serão atualizados automaticamente quando a análise terminar.</p></div></div>}
     <div className="tabs" role="tablist">{tabs.map((item) => <button key={item} className={cx("tab", tab === item && "active")} onClick={() => setTab(item)} role="tab" aria-selected={tab === item}>{item}</button>)}</div>
-    {tab === "Resumo" && <ContractSummary contract={contract} isClient={isClient} />}
-    {tab === "Achados" && !isClient && <FindingsPanel contract={contract} onChanged={refresh} />}
+    {tab === "Resumo" && <><NoticeChain contract={contract} finding={findings.find((item: any) => item.category === "aviso_nao_renovacao")} isClient={isClient} onReview={() => setTab("Achados")} /><ContractSummary contract={contract} isClient={isClient} /></>}
+    {tab === "Achados" && !isClient && <FindingsPanel contract={contract} findings={findings} onChanged={refresh} />}
     {tab === "Documentos" && <DocumentsPanel contract={contract} isClient={isClient} onChanged={refresh} />}
-    {tab === "Histórico" && <HistoryPanel contractId={id} />}
+    {tab === "Histórico" && <HistoryPanel contractId={id} publications={contract.publications || []} isClient={isClient} />}
   </>;
 }
 
+function noticeFromQuote(quote: string) {
+  return quote.match(/\b(\d+)\s*(?:\([^)]+\)\s*)?dias(?:\s+(?:corridos|úteis))?\b/iu)?.[0]
+    .replace(/\s*\([^)]+\)/u, "") || "Consultar cláusula";
+}
+
+function NoticeChain({ contract, finding, isClient, onReview }: { contract: any; finding?: any; isClient: boolean; onReview: () => void }) {
+  const rule: Rule | undefined = contract.rules?.aviso_nao_renovacao;
+  const evidence = [...(rule?.evidence || [])].reverse();
+  const ignored: { document_id: number; reason: string }[] = isClient ? [] : finding?.ignored || [];
+  const documents = contract.documents || [];
+  const gap = rule?.gap_reason;
+  const last = evidence[evidence.length - 1];
+  if (!evidence.length && !ignored.length) return null;
+  return <section className="card chain-card" aria-labelledby="chain-title">
+    <div className="chain-heading">
+      <div><span className="eyebrow">Como a regra foi determinada</span><h2 id="chain-title">Cadeia de evidências</h2><p className="subtitle">Prazo de aviso para não renovar</p></div>
+      {isClient ? <span className="badge badge-green"><ShieldCheck size={13} /> Conclusão publicada</span> : <button className="btn btn-outline" onClick={onReview}><FileCheck2 size={15} /> Abrir revisão</button>}
+    </div>
+    {evidence.length > 0 && <ol className="chain">
+      {evidence.map((item, index) => {
+        const doc = documents.find((document: any) => String(document.id) === String(item.document_id));
+        const isAmendment = item.document_kind === "aditivo" || doc?.kind === "aditivo";
+        const amendmentNumber = item.document_title.match(/aditivo(?:\s+n[º°o.]?\s*|[-_])(\d+)/iu)?.[1];
+        return <li className="chain-step" key={item.id}>
+          <span className="chain-index">{String(index + 1).padStart(2, "0")}</span>
+          <div><span>{isAmendment ? `Aditivo${amendmentNumber ? ` nº ${amendmentNumber}` : ""}` : "Contrato-base"}</span>
+          <strong>{noticeFromQuote(item.quote)}</strong>
+          <small>{doc?.effective_date ? `Vigência: ${dateLabel(doc.effective_date)}` : `${item.clause_ref} · p. ${item.page}`}</small></div>
+        </li>;
+      })}
+      <li className="chain-step chain-result"><span className="chain-index"><ShieldCheck size={16} /></span><div>
+        <span>{isClient ? "Regra publicada" : gap ? "Regra em revisão" : "Regra vigente"}</span>
+        <strong>{noticeText(rule?.value)}</strong>
+        <small>{contract.deadline ? `Data-limite: ${dateLabel(contract.deadline)}` : last?.clause_ref}</small>
+      </div></li>
+    </ol>}
+    {gap && <div className="alert chain-gap" role="status"><AlertCircle size={15} /> {gap}</div>}
+    {!!ignored.length && <div className="excluded-sources"><h3>Não entram na regra</h3><ul>
+      {ignored.map((item) => <li key={`${item.document_id}-${item.reason}`}><FileText size={15} /><div><strong>{documents.find((doc: any) => String(doc.id) === String(item.document_id))?.title || "Documento sem título disponível"}</strong><span>{item.reason === "minuta/proposta não formalizada" ? "Minuta não assinada ou não formalizada" : item.reason}</span></div></li>)}
+    </ul></div>}
+  </section>;
+}
+
 function ContractSummary({ contract, isClient }: { contract: any; isClient: boolean }) {
-  const categories = isClient ? ["renovacao", "aviso_nao_renovacao", "vigencia"] : ["renovacao", "aviso_nao_renovacao", "vigencia", "rescisao", "limitacao_responsabilidade"];
+  const categories = Object.keys(categoryNames).filter((category) => !isClient || contract.rules?.[category]?.status === "publicado");
+  if (!categories.length) return <section className="card"><EmptyState title="Nenhuma conclusão publicada" detail="As regras ficam visíveis aqui depois da revisão do escritório." /></section>;
   return <div className="grid summary-grid">
     {categories.map((category) => {
       const publication = contract.publications?.find((item: any) => item.category === category && item.status === "publicado");
-      const finding = contract.findings?.find((item: any) => item.category === category);
-      const current = isClient ? publication : finding || publication;
+      const current = isClient ? publication : contract.rules?.[category];
       const value = current?.value || current?.value_json;
       const evidence = current?.evidence || [];
       const display = formatRule(category, value);
@@ -394,8 +454,11 @@ function EvidenceCard({ evidence }: { evidence: Evidence }) {
   </div>;
 }
 
-function FindingsPanel({ contract, onChanged }: { contract: any; onChanged: () => void }) {
-  const findings = contract.findings || [];
+function FindingsPanel({ contract, findings, onChanged }: { contract: any; findings: any[]; onChanged: () => void }) {
+  const isPublished = (finding: any) => contract.publications?.some((item: any) => item.status === "publicado" &&
+    item.category === finding.category && JSON.stringify(item.value) === JSON.stringify(finding.value) &&
+    JSON.stringify(item.evidence?.map((e: Evidence) => e.id)) === JSON.stringify(finding.evidence?.map((e: Evidence) => e.id)));
+  const canPublish = findings.some((finding) => finding.status === "revisado" && !isPublished(finding));
   const publishAll = useMutation({
     mutationFn: () => api(`/contracts/${contract.id}/publish-reviewed`, {
       method: "POST", body: JSON.stringify({ share_sources: true }),
@@ -405,19 +468,21 @@ function FindingsPanel({ contract, onChanged }: { contract: any; onChanged: () =
   return <section className="card panel">
     <div className="section-heading" style={{ padding: 0, marginBottom: 18 }}>
       <div><h2>Revisão dos achados</h2><p className="subtitle">Confirme as conclusões e compartilhe as fontes antes da publicação.</p></div>
-      <button className="btn btn-gold" onClick={() => publishAll.mutate()} disabled={publishAll.isPending}><ShieldCheck size={16} /> Compartilhar fontes e publicar revisados</button>
+      <button className="btn btn-gold" onClick={() => publishAll.mutate()} disabled={publishAll.isPending || !canPublish}><ShieldCheck size={16} /> Compartilhar fontes e publicar revisados</button>
     </div>
     {publishAll.error && <div className="alert error">{(publishAll.error as Error).message}</div>}
     {!findings.length && <EmptyState title="Nenhum achado disponível" detail="Os documentos estão aguardando processamento ou não há novas regras." />}
-    {findings.map((finding: any) => <FindingCard key={finding.id} finding={finding} onChanged={onChanged} />)}
+    {findings.map((finding) => <FindingCard key={finding.id} finding={finding} published={finding.status === "revisado" && isPublished(finding)} onChanged={onChanged} />)}
   </section>;
 }
 
-function FindingCard({ finding, onChanged }: { finding: any; onChanged: () => void }) {
+function FindingCard({ finding, published, onChanged }: { finding: any; published: boolean; onChanged: () => void }) {
   const [reviewError, setReviewError] = useState("");
+  const [decision, setDecision] = useState("confirmar");
+  const dialog = useRef<HTMLDialogElement>(null);
   const review = useMutation({
     mutationFn: (payload: any) => api(`/findings/${finding.id}/review`, { method: "POST", body: JSON.stringify(payload) }),
-    onSuccess: onChanged,
+    onSuccess: () => { dialog.current?.close(); onChanged(); },
     onError: (error: Error) => setReviewError(error.message),
   });
   const publish = useMutation({
@@ -428,41 +493,60 @@ function FindingCard({ finding, onChanged }: { finding: any; onChanged: () => vo
     onError: (error: Error) => setReviewError(error.message),
   });
   const askReview = (decision: string) => {
-    const justification = window.prompt("Justificativa da revisão:");
-    if (!justification?.trim()) return;
+    setDecision(decision);
+    setReviewError("");
+    dialog.current?.querySelector("form")?.reset();
+    dialog.current?.showModal();
+  };
+  function submitReview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const justification = String(data.get("justification") || "").trim();
+    if (!justification) return setReviewError("Informe a justificativa da revisão.");
     let new_value = undefined;
     if (decision === "corrigir") {
-      const raw = window.prompt("Novo valor em JSON:", JSON.stringify(finding.value || {}));
-      if (!raw) return;
-      try { new_value = JSON.parse(raw); } catch { setReviewError("O valor informado não é um JSON válido."); return; }
+      if (finding.category === "aviso_nao_renovacao") {
+        new_value = { ...finding.value, dias: Number(data.get("dias")), unidade: data.get("unidade"), marco: data.get("marco") };
+      } else {
+        try { new_value = JSON.parse(String(data.get("value"))); } catch { setReviewError("O valor informado não é um JSON válido."); return; }
+      }
     }
     setReviewError("");
     review.mutate({ decision, justification, new_value });
-  };
+  }
   return <article className="card finding">
-    <div className="finding-head"><div><h3>{categoryNames[finding.category] || finding.category}</h3><div className="finding-value">{formatRule(finding.category, finding.value) || "Valor não identificado"}</div></div><StatusBadge status={finding.status} pending={false} /></div>
+    <div className="finding-head"><div><h3>{categoryNames[finding.category] || finding.category}</h3><div className="finding-value">{formatRule(finding.category, finding.value) || "Valor não identificado"}</div></div><StatusBadge status={published ? "publicado" : finding.status} pending={false} /></div>
     {finding.gap_reason && <div className="alert">{finding.gap_reason}</div>}
     {(finding.evidence || []).map((item: Evidence) => <EvidenceCard key={item.id} evidence={item} />)}
     {!!finding.ignored?.length && <div className="evidence-meta" style={{ marginTop: 12 }}>Documentos ignorados: {finding.ignored.map((item: any) => item.reason).join(" · ")}</div>}
-    {reviewError && <div className="alert error" style={{ marginTop: 12 }}>{reviewError}</div>}
+    {publish.error && <div className="alert error" role="alert">{publish.error.message}</div>}
     {finding.status !== "revisado" && <div className="finding-actions">
-      {finding.status !== "revisao_necessaria" && <button className="btn btn-primary" onClick={() => askReview("confirmar")} disabled={review.isPending}><Check size={15} /> Confirmar</button>}
+      {!finding.gap_reason && finding.status !== "revisao_necessaria" && <button className="btn btn-primary" onClick={() => askReview("confirmar")} disabled={review.isPending}><Check size={15} /> Confirmar</button>}
       <button className="btn btn-outline" onClick={() => askReview("corrigir")} disabled={review.isPending}>Corrigir valor</button>
       <button className="btn btn-quiet" onClick={() => askReview("manter_pendente")} disabled={review.isPending}>Manter pendente</button>
     </div>}
-    {finding.status === "revisado" && <div className="finding-actions"><button className="btn btn-gold" onClick={() => publish.mutate()} disabled={publish.isPending}><ShieldCheck size={15} /> Compartilhar fontes e publicar</button></div>}
+    {finding.status === "revisado" && !published && <div className="finding-actions"><button className="btn btn-gold" onClick={() => { setReviewError(""); publish.mutate(); }} disabled={publish.isPending}><ShieldCheck size={15} /> Compartilhar fontes e publicar</button></div>}
+    <dialog className="review-dialog card" ref={dialog} aria-label="Revisar achado">
+      <form onSubmit={submitReview}>
+        <span className="eyebrow">Revisão do escritório</span><h2>{decision === "corrigir" ? "Corrigir valor" : decision === "confirmar" ? "Confirmar conclusão" : "Manter revisão pendente"}</h2>
+        <p className="subtitle">{categoryNames[finding.category]}</p>
+        {decision === "corrigir" && (finding.category === "aviso_nao_renovacao" ? <>
+          <div className="field"><label htmlFor={`dias-${finding.id}`}>Antecedência (dias)</label><input className="input" id={`dias-${finding.id}`} name="dias" type="number" min="0" required defaultValue={finding.value?.dias ?? finding.value?.notice_days} /></div>
+          <div className="field"><label htmlFor={`unidade-${finding.id}`}>Unidade</label><select className="input" id={`unidade-${finding.id}`} name="unidade" defaultValue={finding.value?.unidade ?? finding.value?.unit}><option value="corridos">Dias corridos</option><option value="uteis">Dias úteis</option></select></div>
+          <div className="field"><label htmlFor={`marco-${finding.id}`}>Marco do aviso</label><input className="input" id={`marco-${finding.id}`} name="marco" defaultValue={finding.value?.marco || finding.value?.reference} /></div>
+        </> : <div className="field"><label htmlFor={`value-${finding.id}`}>Novo valor (JSON)</label><textarea className="input" id={`value-${finding.id}`} name="value" rows={4} defaultValue={JSON.stringify(finding.value || {}, null, 2)} required /></div>)}
+        <div className="field"><label htmlFor={`justification-${finding.id}`}>Justificativa</label><textarea className="input" id={`justification-${finding.id}`} name="justification" rows={3} required /></div>
+        {reviewError && <div className="alert error" role="alert">{reviewError}</div>}
+        <div className="finding-actions"><button className="btn btn-outline" type="button" onClick={() => dialog.current?.close()}>Cancelar</button><button className="btn btn-primary" disabled={review.isPending} type="submit">{review.isPending ? "Salvando…" : "Salvar revisão"}</button></div>
+      </form>
+    </dialog>
   </article>;
 }
 
 function DocumentsPanel({ contract, isClient, onChanged }: { contract: any; isClient: boolean; onChanged: () => void }) {
   const [message, setMessage] = useState("");
   const upload = useMutation({
-    mutationFn: async (formData: FormData) => {
-      const response = await fetch(`/api/contracts/${contract.id}/documents`, { method: "POST", body: formData, credentials: "same-origin" });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.detail || "Falha no envio.");
-      return body;
-    },
+    mutationFn: (formData: FormData) => api(`/contracts/${contract.id}/documents`, { method: "POST", body: formData }),
     onSuccess: (result) => { setMessage(result.processing_error || "Documento enviado; processamento iniciado."); onChanged(); },
     onError: (error: Error) => setMessage(error.message),
   });
@@ -474,8 +558,8 @@ function DocumentsPanel({ contract, isClient, onChanged }: { contract: any; isCl
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    upload.mutate(data);
-    form.reset();
+    setMessage("");
+    upload.mutate(data, { onSuccess: () => form.reset() });
   }
   return <section className="card panel">
     <h2>Documentos do contrato</h2>
@@ -484,10 +568,11 @@ function DocumentsPanel({ contract, isClient, onChanged }: { contract: any; isCl
       <div className="field"><label htmlFor="kind">Tipo</label><select className="input" name="kind" id="kind"><option value="aditivo">Aditivo</option><option value="contrato">Contrato</option><option value="minuta">Minuta</option></select></div>
       <div className="field"><label htmlFor="formal_status">Formalização</label><select className="input" name="formal_status" id="formal_status"><option value="formalizado">Formalizado</option><option value="minuta">Minuta / proposta</option></select></div>
       <div className="field"><label htmlFor="effective_date">Vigência a partir de</label><input className="input" name="effective_date" id="effective_date" type="date" /></div>
-      <button className="btn btn-primary" type="submit" disabled={upload.isPending}><UploadCloud size={16} /> Enviar</button>
+      <button className="btn btn-primary" type="submit" disabled={upload.isPending}>{upload.isPending ? <><LoaderCircle size={16} className="animate-spin" /> Enviando…</> : <><UploadCloud size={16} /> Enviar</>}</button>
     </form>}
-    {message && <div className={cx("alert", message.startsWith("Falha") && "error")}>{message}</div>}
-    {!contract.documents?.length && <EmptyState title="Nenhum documento compartilhado" detail="Documentos liberados para consulta aparecerão aqui." />}
+    {message && <div className={cx("alert", (upload.isError || upload.data?.processing_status === "erro") && "error")} role={upload.isError ? "alert" : "status"}>{message}</div>}
+    {retry.error && <ErrorState error={retry.error} />}
+    {!contract.documents?.length && <EmptyState title={isClient ? "Nenhum documento compartilhado" : "Nenhum documento enviado"} detail={isClient ? "Documentos liberados para consulta aparecerão aqui." : "Envie um PDF para iniciar a análise do contrato."} />}
     {contract.documents?.map((document: any) => <div key={document.id} className="document-row">
       <div><div className="doc-title"><FileText size={14} style={{ verticalAlign: "middle", marginRight: 7 }} />{document.title}</div>
         <div className="doc-subtitle">{document.kind} · {document.pages || "—"} páginas · {document.visibility === "interno" ? "Interno" : "Compartilhado"}</div>
@@ -504,17 +589,26 @@ function DocumentsPanel({ contract, isClient, onChanged }: { contract: any; isCl
   </section>;
 }
 
-function HistoryPanel({ contractId }: { contractId: string }) {
-  const history = useQuery<any[]>({ queryKey: ["history", contractId], queryFn: () => api(`/contracts/${contractId}/history`) });
-  if (history.isLoading) return <LoadingState />;
-  if (history.error) return <ErrorState error={history.error as Error} />;
-  return <section className="card panel"><h2>Histórico e publicações</h2>
-    {!history.data?.length && <EmptyState title="Nenhuma atividade registrada" detail="Publicações e ações de revisão aparecerão aqui." />}
-    {history.data?.map((item) => <div className="timeline-item" key={item.id}>
-      <div><div className="strong">{item.action === "publicado" ? "Publicação disponível para consulta" : item.action}</div><div className="doc-subtitle">{item.data?.category ? categoryNames[item.data.category] : item.entity}</div></div>
+function HistoryPanel({ contractId, publications, isClient }: { contractId: string; publications: any[]; isClient: boolean }) {
+  const history = useQuery<any[]>({ queryKey: ["history", contractId], queryFn: () => api(`/contracts/${contractId}/history`), enabled: !isClient });
+  const activity = history.data?.filter((item) => item.entity !== "publication");
+  const actions: Record<string, string> = { uploaded: "Documento enviado", confirmar: "Achado confirmado", corrigir: "Achado corrigido", manter_pendente: "Achado mantido em revisão" };
+  return <div className="grid"><section className="card panel"><h2>Histórico de publicações</h2>
+    {!publications.length && <EmptyState title="Nenhuma publicação registrada" detail="As versões publicadas pelo escritório aparecerão aqui." />}
+    {[...publications].sort((a, b) => (b.published_at || "").localeCompare(a.published_at || "")).map((item) => <div className="timeline-item" key={item.id}>
+      <div><div className="strong">{categoryNames[item.category]}</div><div className="doc-subtitle">{formatRule(item.category, item.value) || "Valor não identificado"}</div></div>
+      <div className="publication-label"><span className={cx("badge", item.status === "publicado" ? "badge-green" : "badge-gray")}>{item.status === "publicado" ? "Publicação atual" : "Versão anterior"}</span><small>{item.published_at ? new Date(item.published_at).toLocaleString("pt-BR") : "—"}</small></div>
+    </div>)}
+  </section>
+  {!isClient && <section className="card panel"><h2>Atividade do escritório</h2>
+    {history.isLoading && <LoadingState />}
+    {history.error && <ErrorState error={history.error} />}
+    {activity?.length === 0 && <EmptyState title="Nenhuma atividade registrada" detail="Envios e ações de revisão aparecerão aqui." />}
+    {activity?.map((item) => <div className="timeline-item" key={item.id}>
+      <div><div className="strong">{actions[item.action] || "Atividade registrada"}</div>{item.data?.justification && <div className="doc-subtitle">{item.data.justification}</div>}</div>
       <span className="muted" style={{ fontSize: 11 }}>{item.created_at ? new Date(item.created_at).toLocaleString("pt-BR") : "—"}</span>
     </div>)}
-  </section>;
+  </section>}</div>;
 }
 
 function QuestionsPage({ user }: { user: User }) {
@@ -543,7 +637,7 @@ function QuestionsPage({ user }: { user: User }) {
 }
 
 function ChatPage({ user }: { user: User }) {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const contractId = searchParams.get("contract_id");
   const contracts = useQuery<ContractRow[]>({
     queryKey: ["chat-contracts", user.company_id, user.role],
@@ -552,18 +646,25 @@ function ChatPage({ user }: { user: User }) {
       const sets = await Promise.all(companies.map((company) => api<ContractRow[]>(`/companies/${company.id}/contracts`)));
       return sets.flat();
     },
-    enabled: !contractId,
   });
   const selected = contracts.data?.find((item) => String(item.id) === contractId);
   return <div>
-    <div className="page-intro"><div><span className="eyebrow">Assistente jurídico</span><h1>Converse com o contexto</h1><p className="subtitle">Respostas baseadas em conclusões e fontes autorizadas para o seu perfil.</p></div><span className="badge badge-blue"><Sparkles size={12} /> IA com fontes</span></div>
-    {!contractId && user.role === "advogado" && contracts.data && <div className="field" style={{ maxWidth: 360, marginBottom: 16 }}><label htmlFor="chat-contract">Contexto de contrato (opcional)</label><select className="input" id="chat-contract" value="" onChange={(e) => { if (e.target.value) window.history.replaceState({}, "", `/chat?contract_id=${e.target.value}`); window.dispatchEvent(new PopStateEvent("popstate")); }}><option value="">Toda a carteira atribuída</option>{contracts.data.map((item) => <option key={item.id} value={item.id}>{item.code} · {item.supplier}</option>)}</select></div>}
-    {selected && <div className="alert">Contrato selecionado: <strong>{selected.code} — {selected.supplier}</strong></div>}
-    <ChatWorkspace user={user} contractId={contractId ? Number(contractId) : null} />
+    <div className="page-intro chat-intro"><div><span className="eyebrow">Assistente jurídico</span><h1>Converse com o contexto</h1><p className="subtitle">{user.role === "cliente" ? "Pergunte sobre as conclusões publicadas e confira as fontes no documento original." : "Consulte as regras e fontes da carteira atribuída ao escritório."}</p></div><span className="badge badge-blue"><Sparkles size={13} /> IA com fontes</span></div>
+    {user.role === "advogado" && contracts.data && <div className="field chat-contract"><label htmlFor="chat-contract">Contexto de contrato</label><select className="input" id="chat-contract" value={contractId || ""} onChange={(e) => setSearchParams(e.target.value ? { contract_id: e.target.value } : {})}><option value="">Toda a carteira atribuída</option>{contracts.data.map((item) => <option key={item.id} value={item.id}>{item.code} · {item.supplier}</option>)}</select></div>}
+    {selected && user.role === "cliente" && <Link className="breadcrumb" to={`/contratos/${selected.id}`}><ArrowLeft size={14} /> {selected.code} · {selected.supplier}</Link>}
+    <ChatWorkspace key={contractId || "all"} user={user} contractId={contractId ? Number(contractId) : null} suggestedContract={contracts.data?.[0]?.code} />
   </div>;
 }
 
-function ChatWorkspace({ user, contractId }: { user: User; contractId: number | null }) {
+function CitedAnswer({ answer, citations, onSource }: { answer: string; citations: Evidence[]; onSource: (citation: Evidence) => void }) {
+  return <>{answer.split(/(\[\[fonte:[^\]]+\]\])/g).map((part, index) => {
+    if (!part.startsWith("[[fonte:")) return part;
+    const citation = citations.find((item) => item.id === part.slice(8, -2));
+    return citation ? <button type="button" key={index} className="citation-chip" onClick={() => onSource(citation)} aria-label={`Abrir fonte: ${citation.document_title}, página ${citation.page}, ${citation.clause_ref}`}><FileText size={12} /> Fonte {citations.indexOf(citation) + 1} · p. {citation.page}</button> : <span key={index} className="muted">[Fonte indisponível]</span>;
+  })}</>;
+}
+
+function ChatWorkspace({ user, contractId, suggestedContract }: { user: User; contractId: number | null; suggestedContract?: string }) {
   const queryClient = useQueryClient();
   const [question, setQuestion] = useState("");
   const [lastQuestion, setLastQuestion] = useState("");
@@ -572,6 +673,7 @@ function ChatWorkspace({ user, contractId }: { user: User; contractId: number | 
   ]);
   const [selectedEvidence, setSelectedEvidence] = useState<Evidence | null>(null);
   const [forwarded, setForwarded] = useState(false);
+  const scrollArea = useRef<HTMLDivElement>(null);
   const source = useQuery<any>({
     queryKey: ["chat-source", selectedEvidence?.document_id, selectedEvidence?.page],
     queryFn: () => api(`/documents/${selectedEvidence?.document_id}/source?page=${selectedEvidence?.page}`),
@@ -579,12 +681,15 @@ function ChatWorkspace({ user, contractId }: { user: User; contractId: number | 
   });
   const ask = useMutation({
     mutationFn: (text: string) => api<ChatResult>("/agent/ask", { method: "POST", body: JSON.stringify({ question: text, contract_id: contractId }) }),
-    onSuccess: (result, text) => {
+    onSuccess: (result) => {
       setMessages((previous) => [...previous, { role: "assistant", text: result.answer, result }]);
-      setLastQuestion(text);
     },
-    onError: (error: Error) => setMessages((previous) => [...previous, { role: "assistant", text: error.message }]),
+    onError: () => setMessages((previous) => [...previous, { role: "assistant", text: "IA indisponível — conteúdo publicado continua acessível." }]),
   });
+  useEffect(() => {
+    const area = scrollArea.current;
+    if (area) area.scrollTop = area.scrollHeight;
+  }, [messages, ask.isPending]);
   const forward = useMutation({
     mutationFn: () => api("/questions", { method: "POST", body: JSON.stringify({
       contract_id: contractId, text: lastQuestion, from_chat: true,
@@ -592,42 +697,52 @@ function ChatWorkspace({ user, contractId }: { user: User; contractId: number | 
     }) }),
     onSuccess: () => { setForwarded(true); queryClient.invalidateQueries({ queryKey: ["questions"] }); },
   });
-  function send(event: FormEvent) {
-    event.preventDefault();
-    const text = question.trim();
-    if (!text) return;
+  function send(value: string) {
+    const text = value.trim();
+    if (!text || ask.isPending) return;
     setQuestion("");
+    setLastQuestion(text);
     setForwarded(false);
     setMessages((previous) => [...previous, { role: "user", text }]);
     ask.mutate(text);
   }
   return <div className="chat-layout">
     <section className="card chat-window">
-      <div className="chat-heading"><h2>{user.role === "cliente" ? "Conversa com o Klauz" : "Assistente da carteira"}</h2><span className="doc-subtitle">Fontes e contexto autorizados</span></div>
-      <div className="chat-messages">
+      <div className="chat-heading"><span className="kpi-icon"><Sparkles size={18} /></span><div><h2>{user.role === "cliente" ? "Conversa com o Klauz" : "Assistente da carteira"}</h2><span className="doc-subtitle">Fontes e contexto autorizados</span></div></div>
+      <div className="chat-messages" ref={scrollArea} role="log" aria-label="Conversa">
         {messages.map((message, index) => <div key={`${index}-${message.role}`} className={cx("message", message.role)}>
-          {message.text}
-          {message.result?.citations?.map((citation) => <button className="citation-chip" key={citation.id} onClick={() => setSelectedEvidence(citation)}>{citation.document_title} · p. {citation.page} · {citation.clause_ref}</button>)}
+          {message.text.startsWith("IA indisponível") ? <div className="chat-unavailable"><AlertCircle size={16} /><div><strong>IA indisponível — conteúdo publicado continua acessível.</strong><Link to={landing(user)} className="breadcrumb">Consultar carteira <ArrowRight size={13} /></Link></div></div>
+            : message.result ? <CitedAnswer answer={message.text} citations={message.result.citations} onSource={setSelectedEvidence} /> : message.text}
         </div>)}
+        {messages.length === 1 && <div className="chat-suggestions"><span>Experimente perguntar</span>
+          <button type="button" className="btn btn-outline" onClick={() => send(`Qual é o prazo de aviso para não renovar ${contractId ? "este contrato" : suggestedContract ? `o contrato ${suggestedContract}` : "os contratos da minha carteira"}? Cite a fonte.`)}><MessageSquareText size={15} /> Qual é o prazo de aviso para não renovar?</button>
+        </div>}
         {ask.isPending && <div className="message assistant"><LoaderCircle size={14} className="animate-spin" /> Consultando o contexto autorizado...</div>}
       </div>
-      <form className="chat-input" onSubmit={send}><input className="input" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ex.: Qual o prazo de aviso do contrato CT-AUR-001?" aria-label="Sua pergunta" /><button className="btn btn-primary" type="submit" disabled={!question.trim() || ask.isPending}><Send size={15} /> Enviar</button></form>
+      <form className="chat-input" onSubmit={(event) => { event.preventDefault(); send(question); }}><input className="input" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Escreva uma pergunta sobre seus contratos..." aria-label="Sua pergunta" /><button className="btn btn-primary" type="submit" disabled={!question.trim() || ask.isPending}><Send size={15} /> Enviar</button></form>
     </section>
     <aside>
       <section className="card source-panel">
         <div className="section-heading" style={{ padding: 0, marginBottom: 12 }}><h2 style={{ fontSize: 14 }}>Visualizador de fonte</h2>{selectedEvidence && <button className="btn btn-quiet" onClick={() => setSelectedEvidence(null)} aria-label="Fechar fonte">×</button>}</div>
         {!selectedEvidence ? <div className="empty-state" style={{ padding: "23px 10px" }}><FileCheck2 size={21} /><p>Selecione uma citação para abrir o documento de origem.</p></div> : <>
           <div className="doc-title">{selectedEvidence.document_title}</div><div className="doc-subtitle">Página {selectedEvidence.page} · {selectedEvidence.clause_ref}</div>
-          {source.isLoading ? <LoadingState label="Carregando fonte..." /> : <><div className="highlight-quote">“{selectedEvidence.quote}”</div><div className="source-text"><HighlightedText text={source.data?.text || "Texto da página indisponível."} ranges={source.data?.highlight_ranges || []} /></div><a className="btn btn-outline" style={{ marginTop: 13 }} href={`/api/documents/${selectedEvidence.document_id}/file`} target="_blank" rel="noreferrer"><Download size={14} /> Abrir PDF</a></>}
+          <span className={cx("badge source-badge", selectedEvidence.quote_verified ? "badge-green" : "badge-amber")}>{selectedEvidence.quote_verified ? <ShieldCheck size={13} /> : <AlertCircle size={13} />}{selectedEvidence.quote_verified ? "Citação verificada" : "Citação não verificada"}</span>
+          <blockquote className="highlight-quote">“{selectedEvidence.quote}”</blockquote>
+          {source.isLoading ? <LoadingState label="Carregando fonte..." /> : source.error ? <ErrorState error={source.error} /> : <div className="source-text page-text"><HighlightedText text={source.data?.text || "Texto da página indisponível."} ranges={source.data?.highlight_ranges || []} /></div>}
+          <a className="btn btn-outline" style={{ marginTop: 13 }} href={`/api/documents/${selectedEvidence.document_id}/file#page=${selectedEvidence.page}`} target="_blank" rel="noreferrer"><Download size={14} /> Abrir PDF</a>
         </>}
       </section>
-      {messages.some((message) => message.result) && <details className="card trace">
-        <summary><Sparkles size={13} style={{ verticalAlign: "middle", marginRight: 6 }} />O que a IA recebeu</summary>
-        {messages.filter((message) => message.result).map((message, index) => <pre key={index}>{JSON.stringify(message.result?.trace, null, 2)}</pre>)}
-      </details>}
+      <details className="card trace">
+        <summary><Sparkles size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />O que a IA recebeu</summary>
+        <p>Ferramentas consultadas e dados autorizados enviados ao modelo.</p>
+        {!messages.some((message) => message.result?.trace.length) && <p>Nenhuma chamada de ferramenta disponível nesta conversa.</p>}
+        {messages.flatMap((message) => message.result?.trace || []).map((call, index) => <details key={index} className="trace-call"><summary>{index + 1}. {call.name}</summary>
+          <strong>Parâmetros</strong><pre>{JSON.stringify(call.args, null, 2)}</pre><strong>Resultado</strong><pre>{JSON.stringify(call.result, null, 2)}</pre>
+        </details>)}
+      </details>
       <div className="chat-footer">
         <span className="muted" style={{ fontSize: 11 }}>Fontes podem ser conferidas no original.</span>
-        <button className="btn btn-outline" onClick={() => forward.mutate()} disabled={!lastQuestion || !contractId || forwarded || forward.isPending}>
+        <button className="btn btn-outline" onClick={() => forward.mutate()} disabled={!lastQuestion || !contractId || forwarded || forward.isPending || ask.isPending}>
           <MessageSquareText size={14} /> {forwarded ? "Dúvida encaminhada" : "Encaminhar dúvida ao escritório"}
         </button>
       </div>
