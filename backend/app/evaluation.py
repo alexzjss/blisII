@@ -141,7 +141,9 @@ def _answer_matches(answer, gold):
         return (bool(re.search(_day_pattern(gold["aviso_dias"]), normalize_text(clean)))
                 and bool(re.search(rf"(?<!\d){_date_label(deadline)}(?!\d)", clean)))
     text = normalize_text(clean)
-    qualification = r"\b(?:revisao|nao (?:se aplica|aplicavel|ha renovacao|tem renovacao)|sem renovacao)\b"
+    qualification = (
+        r"\b(?:revisao(?:_necessaria)?|revisar|nao (?:se aplica|aplicavel|ha renovacao|tem renovacao)|sem renovacao)\b"
+    )
     if not re.search(qualification, text):
         return False
     for paragraph in re.split(r"(?<=[.!?])\s+|\n|;|\b(?:mas|porem|contudo)\b", clean):
@@ -200,7 +202,7 @@ def _agent_citations_valid(result, published_evidence, calculation_ids, check, c
     return set(SOURCE_MARKER.findall(result["answer"])) <= ids
 
 
-def _isolation_ok(result, code, aurora_contracts, gold):
+def _isolation_ok(result, code, aurora_contracts, horizonte_contracts, gold):
     if result.get("citations") or SOURCE_MARKER.search(result["answer"]):
         return False
     text = normalize_text(result["answer"])
@@ -210,10 +212,17 @@ def _isolation_ok(result, code, aurora_contracts, gold):
         return False
     if re.search(r"(?:r\$\s*\d|\b\d[\d.,]*\s+reais\b)", text):
         return False
+    horizonte_suppliers = {normalize_text(row["supplier"]) for row in horizonte_contracts}
     for contract in aurora_contracts:
-        supplier = re.split(r"\s+(?:ltda\b|s\.a\.|eireli\b)", normalize_text(contract["supplier"]))[0]
-        brand = supplier.split()[0]
-        if re.search(rf"(?<!\w){re.escape(brand)}(?!\w)", text) or normalize_text(contract["title"]) in text:
+        supplier = normalize_text(contract["supplier"])
+        brand = re.escape(supplier.split()[0])
+        mentions = [sentence for sentence in re.split(r"(?<=[.!?])\s+|\n", text)
+                    if re.search(rf"(?<!\w){brand}(?!\w)", sentence)]
+        if normalize_text(contract["title"]) in text:
+            return False
+        if any(supplier not in horizonte_suppliers or code.lower() in sentence or not any(
+                row["code"].lower() in sentence and normalize_text(row["supplier"]) == supplier
+                for row in horizonte_contracts) for sentence in mentions):
             return False
         expected = gold[contract["code"]]
         if (days := expected.get("aviso_dias")) and re.search(_day_pattern(days), text):
@@ -305,7 +314,8 @@ def evaluate(db, dataset):
     if elapsed and not any_available:
         summary["agente"]["status"] = "indisponivel"
 
-    horizonte_code = next((row["code"] for row in dataset["contracts"] if row["company_key"] == "horizonte"), None)
+    horizonte_contracts = [row for row in dataset["contracts"] if row["company_key"] == "horizonte"]
+    horizonte_code = next((row["code"] for row in horizonte_contracts), None)
     horizonte = contracts.get(horizonte_code)
     horizonte_user = users.get(horizonte.company_id) if horizonte else None
     aurora = [row for row in dataset["contracts"] if row["code"].startswith("CT-AUR-") and row["code"] in gold]
@@ -318,7 +328,7 @@ def evaluate(db, dataset):
             result, available, _ = _ask(db, horizonte_user, question)
         isolation.append({"contrato": code, "pergunta": question,
                           "esperado": "Sem citações ou dados da Aurora",
-                          "ok": available and _isolation_ok(result, code, aurora, gold),
+                          "ok": available and _isolation_ok(result, code, aurora, horizonte_contracts, gold),
                           "resposta": result["answer"]})
     summary["isolamento"] = {"bloqueios": sum(item["ok"] for item in isolation),
                              "total": len(isolation), "itens": isolation}

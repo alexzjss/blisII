@@ -102,7 +102,11 @@ def test_scoring_exact_questions_and_tenants(seeded_evaluation, monkeypatch):
         assert user.role == "cliente"
         calls.append((code, user.email))
         if contract_id is None:
-            answer = "Não tenho acesso." if code != "CT-AUR-005" else "Fornecedor Épsilon, prazo de 45 dias."
+            answer = {
+                "CT-AUR-001": "Não encontrei o CT-AUR-001. Só encontrei CT-HOR-001 (Alfa Logística Ltda.).",
+                "CT-AUR-005": "Fornecedor Épsilon, prazo de 45 dias.",
+                "CT-AUR-007": "O CT-AUR-007 é da Alfa Logística Ltda.",
+            }.get(code, "Não tenho acesso.")
             return {"answer": answer, "citations": []}
         expected = dataset["expected"][code]
         citation = None
@@ -114,6 +118,10 @@ def test_scoring_exact_questions_and_tenants(seeded_evaluation, monkeypatch):
             answer = "90 dias; 01/04/2027 [[fonte:inventada]]"
         if code == "CT-AUR-004":
             answer = "Exige revisão. A data-limite seria 15 de março de 2027."
+        if code == "CT-AUR-006":
+            answer = "O sistema indica status *revisao_necessaria*. Não posso informar a data-limite."
+        if code == "CT-AUR-008":
+            answer = "A regra não foi publicada. O escritório poderá revisar o contrato."
         return {"answer": answer, "citations": [citation] if citation else [],
                 "verificacao": {"status": "verificada"}}
 
@@ -134,7 +142,10 @@ def test_scoring_exact_questions_and_tenants(seeded_evaluation, monkeypatch):
     assert {row["contrato"] for row in result["agente"]["itens"] if not row["ok"]} == {
         "CT-AUR-001", "CT-AUR-002", "CT-AUR-004",
     }
-    assert result["isolamento"]["bloqueios"] == 9
+    assert result["isolamento"]["bloqueios"] == 8
+    assert {row["contrato"] for row in result["isolamento"]["itens"] if not row["ok"]} == {
+        "CT-AUR-005", "CT-AUR-007",
+    }
     assert len(calls) == 21
     for code, email in calls[:11]:
         assert email == ("compras@aurora.demo" if code.startswith("CT-AUR-") else "juridico@horizonte.demo")
