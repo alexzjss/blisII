@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from backend.app.db import Base, get_db
 from backend.app.main import create_app
 from backend.app.models import (
     AnalysisRun,
+    AgentTrace,
     Clause,
     Company,
     Contract,
@@ -317,6 +319,27 @@ def test_document_search_evidence_is_indexed_for_citation_chips():
     assert _complete_citation(index[evidence["id"]])
 
 
+def test_document_search_excludes_archived_documents_and_contracts(scoped_api):
+    _, db, ids, client_b = scoped_api
+    query = {"consulta": "prazo de 30 dias"}
+
+    visible = execute_tool(db, client_b, "buscar_nos_documentos", query)
+    assert visible["resultados"][0]["evidence"]["document_id"] == ids["doc_b_shared"]
+
+    document = db.query(Document).filter_by(id=ids["doc_b_shared"]).one()
+    document.archived_at = datetime.now(timezone.utc)
+    db.flush()
+    archived_document = execute_tool(db, client_b, "buscar_nos_documentos", query)
+    assert archived_document["resultados"] == []
+
+    document.archived_at = None
+    contract = db.query(Contract).filter_by(id=ids["contract_b"]).one()
+    contract.archived_at = datetime.now(timezone.utc)
+    db.flush()
+    archived_contract = execute_tool(db, client_b, "buscar_nos_documentos", query)
+    assert archived_contract["resultados"] == []
+
+
 def test_agent_api_uses_authenticated_company_scope(scoped_api, monkeypatch):
     import boto3
 
@@ -593,7 +616,7 @@ def test_agent_logs_failure_with_tool_names(scoped_api, monkeypatch, caplog):
 
     monkeypatch.setattr(agent, "execute_tool", fail_tool)
     monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: FakeBedrock())
-    client, _, _, _ = scoped_api
+    client, db, _, _ = scoped_api
     client.post("/api/auth/login", json={
         "email": "advogado@example.test", "password": "senha"
     })
@@ -603,6 +626,14 @@ def test_agent_logs_failure_with_tool_names(scoped_api, monkeypatch, caplog):
 
     assert response.status_code == 200
     assert response.json()["answer"].startswith("IA indisponível")
+    assert response.json()["verificacao"] == {
+        "status": "parcial", "frases_total": 0, "frases_sem_fonte": [],
+    }
+    assert response.json()["sugerir_encaminhamento"] is True
+    assert response.json()["suggest_question"] is True
+    trace_id = response.json()["trace_id"]
+    trace = db.query(AgentTrace).filter_by(id=trace_id).one()
+    assert trace.verification_json == response.json()["verificacao"]
     assert "agent failure; tools_called=['pesquisar_legislacao']" in caplog.text
     assert "simulated tool failure" in caplog.text
 

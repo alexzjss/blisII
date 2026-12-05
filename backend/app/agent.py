@@ -24,6 +24,7 @@ from .models import (
     Supplier,
 )
 from .security import archived_document_ids, assigned_company_ids, exclude_archived_sources
+from .verification import verify_answer
 
 CATEGORIES = ("vigencia", "renovacao", "aviso_nao_renovacao", "rescisao", "limitacao_responsabilidade")
 FALLBACK = "IA indisponível no momento; os dados publicados continuam disponíveis abaixo."
@@ -511,6 +512,7 @@ def ask_agent(db: Session, user, question, contract_id=None):
                 modelId=model_id,
                 system=[{"text": system}],
                 messages=messages,
+                inferenceConfig={"temperature": 0.0},
                 toolConfig={"tools": TOOL_SPECS, "toolChoice": {"auto": {}}},
             )
             assistant = response.get("output", {}).get("message", {})
@@ -549,8 +551,10 @@ def ask_agent(db: Session, user, question, contract_id=None):
                     item = citation_index.get(evidence_id)
                     if _complete_citation(item) and evidence_id not in {row["id"] for row in citations}:
                         citations.append(item)
+                answer, verification = verify_answer(answer, tool_calls)
                 return _persist_trace(db, user, contract_id, question, answer, tool_calls, model_id,
-                                      time.monotonic() - started, citations, company_ids)
+                                      time.monotonic() - started, citations,
+                                      company_ids=company_ids, verification=verification)
             messages.append({"role": "user", "content": tool_results})
         raise RuntimeError("Limite de chamadas de ferramenta atingido.")
     except Exception:
@@ -560,12 +564,18 @@ def ask_agent(db: Session, user, question, contract_id=None):
         )
         db.rollback()
         return _persist_trace(db, user, contract_id, question, FALLBACK, tool_calls, None,
-                              time.monotonic() - started, [], company_ids, suggest=True)
+                              time.monotonic() - started, [], company_ids=company_ids, suggest=True,
+                              verification={"status": "parcial", "frases_total": 0,
+                                            "frases_sem_fonte": []})
 
 
-def _persist_trace(db, user, contract_id, question, answer, tool_calls, model_id, duration, citations,
-                   company_ids, suggest=False):
-    db.add(AgentTrace(
+def _persist_trace(db, user, contract_id, question, answer, tool_calls, model_id, duration,
+                   citations, *, company_ids, suggest=False, verification=None):
+    verification = verification or {
+        "status": "parcial", "frases_total": 0, "frases_sem_fonte": [],
+    }
+    forward = suggest or verification["status"] == "parcial"
+    trace = AgentTrace(
         user_id=user.id,
         company_id=user.company_id if user.role == "cliente" else None,
         scope_company_ids_json=company_ids,
@@ -575,7 +585,11 @@ def _persist_trace(db, user, contract_id, question, answer, tool_calls, model_id
         answer=answer,
         model_id=model_id,
         duration_ms=int(duration * 1000),
-    ))
+        verification_json=verification,
+    )
+    db.add(trace)
     db.commit()
     return {"answer": answer, "citations": citations, "trace": tool_calls,
-            "suggest_question": suggest}
+            "trace_id": trace.id,
+            "verificacao": verification, "sugerir_encaminhamento": forward,
+            "suggest_question": forward}
