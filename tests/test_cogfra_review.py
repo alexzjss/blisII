@@ -20,7 +20,7 @@ from backend.app.security import create_token
 
 
 @pytest.fixture
-def review_case():
+def review_case(request):
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
@@ -48,7 +48,8 @@ def review_case():
         db.flush()
         finding = Finding(
             contract_id=contract.id, run_id=run.id, category="aviso_nao_renovacao",
-            value_json={"dias": 45, "unidade": "corridos"}, status="revisao_necessaria",
+            value_json=getattr(request, "param", {"dias": 45, "unidade": "corridos"}),
+            status="revisao_necessaria",
             gap_reason=OCR_REVIEW_REASON, calculation_json={
                 "data_base": "2027-03-31", "antecedencia": 45, "unidade": "corridos",
                 "resultado": "2027-02-14", "evidence_ids": [],
@@ -105,3 +106,20 @@ def test_review_never_publishes_deadline_calculated_from_replaced_value(
     publication = client.post(f"/api/findings/{finding_id}/publish", json={})
     assert publication.status_code == 200
     assert client.get(f"/api/contracts/{contract_id}").json()["deadline"] == expected_deadline
+
+
+@pytest.mark.parametrize(("review_case", "marker"), [
+    ({"notice_days": "45", "unit": "corridos"}, ""),
+    ({"notice_days": "45", "unit": "corridos", "reference": "antes do término"}, "antes do término"),
+], indirect=["review_case"])
+def test_ocr_review_preserves_deadline_for_equivalent_notice_inputs(review_case, marker):
+    client, contract_id, finding_id, _ = review_case
+    finding_url = f"/api/findings/{finding_id}"
+    old_value = client.get(finding_url).json()["value"]
+    correction = client.post(f"{finding_url}/review", json={
+        "decision": "corrigir", "justification": "Conferido com o original.",
+        "new_value": {**old_value, "dias": 45, "unidade": "corridos", "marco": marker},
+    })
+    assert correction.status_code == 200
+    assert client.post(f"{finding_url}/publish", json={}).status_code == 200
+    assert client.get(f"/api/contracts/{contract_id}").json()["deadline"] == "2027-02-14"
