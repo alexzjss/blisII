@@ -18,10 +18,18 @@ async function audit(page, name) {
 
 async function bridge(context) {
   if (!upstream) return;
+  let unavailable = false;
   await context.route("**/api/**", async (route) => {
+    if (unavailable) { await route.abort(); return; }
     const url = new URL(route.request().url());
-    const response = await route.fetch({ url: new URL(url.pathname + url.search, upstream).href, maxRedirects: 0 });
-    await route.fulfill({ response });
+    try {
+      const response = await route.fetch({ url: new URL(url.pathname + url.search, upstream).href, maxRedirects: 0, timeout: 10_000 });
+      await route.fulfill({ response });
+    } catch (error) {
+      unavailable = true;
+      console.error(`API de demonstração indisponível: ${url.pathname} (${error.code ?? error.name})`);
+      await route.abort().catch(() => {});
+    }
   });
 }
 
