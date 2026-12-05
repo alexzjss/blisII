@@ -211,7 +211,7 @@ def create_app(start_worker=True, initialize_db=True):
             samesite="lax", max_age=12 * 60 * 60,
         )
         return {"id": user.id, "email": user.email, "name": user.name, "role": user.role,
-                "company_id": user.company_id}
+                "company_id": user.company_id, "access_token": token}
 
     @api.post("/api/auth/logout")
     def logout(response: Response):
