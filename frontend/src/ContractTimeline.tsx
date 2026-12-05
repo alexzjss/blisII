@@ -24,11 +24,12 @@ export default function ContractTimeline({ user, id, documents, refresh }: {
   const timeline = useQuery({ queryKey: ["linha-do-tempo", id, user.id], queryFn: () => service.timeline(id) });
   const data = timeline.data;
   const [visibility, setVisibility] = useState<Negotiation["visibility"]>("interno");
+  const [selectedDocument, setSelectedDocument] = useState("");
   const [confirmArchive, setConfirmArchive] = useState<string | null>(null);
   const stageChange = useMutation({ mutationFn: (stage: ContractStage) => service.setStage(id, stage), onSuccess: refresh });
   const create = useMutation({
     mutationFn: ({ entry }: { entry: Negotiation; form: HTMLFormElement }) => service.registerNegotiation(id, entry),
-    onSuccess: (_result, { form }) => { form.reset(); setVisibility("interno"); refresh(); },
+    onSuccess: (_result, { form }) => { form.reset(); setVisibility("interno"); setSelectedDocument(""); refresh(); },
   });
   const archive = useMutation({
     mutationFn: (eventId: string) => service.archiveNegotiation(eventId),
@@ -37,6 +38,7 @@ export default function ContractTimeline({ user, id, documents, refresh }: {
   const events = [...(data?.eventos || [])].filter((event) => user.role !== "cliente" || event.visibilidade === "compartilhado")
     .sort((a, b) => Date.parse(a.data) - Date.parse(b.data));
   const allowedDocuments = documents.filter((doc) => visibility === "interno" || doc.visibility === "compartilhado");
+  const selectedEligible = allowedDocuments.some((doc) => String(doc.id) === selectedDocument) ? selectedDocument : "";
   const activeIndex = data ? contractStages.indexOf(data.etapa) : -1;
   const busy = stageChange.isPending || create.isPending || archive.isPending || timeline.isFetching;
 
@@ -99,8 +101,12 @@ export default function ContractTimeline({ user, id, documents, refresh }: {
               <label>Tipo<select name="kind" className="input">{negotiationKinds.map((kind) => <option key={kind} value={kind}>{kindLabels[kind]}</option>)}</select></label>
             </div>
             <label>Texto<textarea name="content" className="input" rows={3} required maxLength={2000} placeholder="Descreva o que foi discutido ou aprovado…" /></label>
-            <label>Visibilidade<select className="input" value={visibility} onChange={(event) => setVisibility(event.target.value as Negotiation["visibility"])}><option value="interno">Interno · só escritório</option><option value="compartilhado">Compartilhado com o cliente</option></select></label>
-            <label>Documento (opcional)<select key={visibility} name="document_id" className="input"><option value="">Sem documento vinculado</option>{allowedDocuments.map((doc) => <option value={doc.id} key={doc.id}>{doc.title}</option>)}</select></label>
+            <label>Visibilidade<select className="input" value={visibility} onChange={(event) => {
+              const next = event.target.value as Negotiation["visibility"];
+              if (next === "compartilhado" && !documents.some((doc) => String(doc.id) === selectedDocument && doc.visibility === "compartilhado")) setSelectedDocument("");
+              setVisibility(next);
+            }}><option value="interno">Interno · só escritório</option><option value="compartilhado">Compartilhado com o cliente</option></select></label>
+            <label>Documento (opcional)<select name="document_id" className="input" value={selectedEligible} onChange={(event) => setSelectedDocument(event.target.value)}><option value="">Sem documento vinculado</option>{allowedDocuments.map((doc) => <option value={doc.id} key={doc.id}>{doc.title}</option>)}</select></label>
             <button className="btn btn-gold" type="submit"><Plus size={15} /> {create.isPending ? "Registrando…" : "Registrar negociação"}</button>
           </fieldset>
           <LoadNotice error={create.error} />
