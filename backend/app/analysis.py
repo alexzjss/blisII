@@ -9,7 +9,10 @@ def same_publication(rule, publication):
     value = publication.get("value_json", publication.get("value"))
     evidence = publication.get("evidence_json", publication.get("evidence", []))
     ids = [item.get("id") for item in evidence]
-    return rule.value == value and [item.get("id") for item in rule.evidence] == ids
+    return (
+        rule.value == value and [item.get("id") for item in rule.evidence] == ids
+        and ("calculation_json" not in publication or rule.calculation == publication["calculation_json"])
+    )
 
 
 def prepare_findings(run_seq, latest_seq, resolved, publications):

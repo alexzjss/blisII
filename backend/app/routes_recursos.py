@@ -33,7 +33,7 @@ from .models import (
     User,
 )
 from .resolver import CATEGORIES, _evidence as resolver_evidence, resolve
-from .security import assigned_company_ids, get_current_user, require_role
+from .security import archived_document_ids, assigned_company_ids, exclude_archived_sources, get_current_user, require_role
 
 router = APIRouter()
 
@@ -57,7 +57,7 @@ def _today() -> date:
 
 
 def _get_contract(db: Session, user: User, contract_id: int) -> Contract:
-    contract = db.query(Contract).filter_by(id=contract_id).first()
+    contract = db.query(Contract).filter_by(id=contract_id, archived_at=None).first()
     if not contract or contract.company_id not in assigned_company_ids(db, user):
         raise HTTPException(status_code=404, detail="Recurso não encontrado.")
     return contract
@@ -123,7 +123,7 @@ def _compute_prazos(db: Session, user: User, horizonte: int) -> dict:
 
     contracts = (
         db.query(Contract)
-        .filter(Contract.company_id.in_(company_ids))
+        .filter(Contract.company_id.in_(company_ids), Contract.archived_at.is_(None))
         .order_by(Contract.code)
         .all()
     )
@@ -172,6 +172,8 @@ def _compute_prazos(db: Session, user: User, horizonte: int) -> dict:
                         or [e.get("id") for e in (aviso_pub.evidence_json or []) if e.get("id")]
                     )
                 )
+                archived = archived_document_ids(db, contract.id)
+                evidence_ids = [item for item in evidence_ids if str(item).split(":", 1)[0] not in archived]
                 itens.append({
                     "contract_id": contract.id,
                     "code": contract.code,
@@ -249,7 +251,7 @@ def simular_alertas(
     enviados: list[dict] = []
 
     for item in prazos["itens"]:
-        contract = db.query(Contract).filter_by(id=item["contract_id"]).first()
+        contract = db.query(Contract).filter_by(id=item["contract_id"], archived_at=None).first()
         if not contract:
             continue
         recipients = [
@@ -344,6 +346,7 @@ def _build_contract_pdf(
     hoje: date,
 ) -> bytes:
     buffer = io.BytesIO()
+    visible_document_ids = {str(document.id) for document in documents}
     doc = SimpleDocTemplate(
         buffer,
         pagesize=A4,
@@ -387,7 +390,7 @@ def _build_contract_pdf(
 
     story = [
         Paragraph(escape(f"Relatório Contratual — {contract.code}"), title_style),
-        Paragraph(escape(contract.title), body_style),
+        Paragraph(escape(contract.title or contract.code), body_style),
         Spacer(1, 4),
     ]
 
@@ -445,6 +448,8 @@ def _build_contract_pdf(
                     )
                 )
             for ev in pub.evidence_json or []:
+                if str(ev.get("document_id")) not in visible_document_ids:
+                    continue
                 doc_title = ev.get("document_title") or "Documento"
                 page = ev.get("page") or "?"
                 clause = ev.get("clause") or ev.get("clause_ref") or "-"
@@ -516,7 +521,7 @@ def contract_relatorio_pdf(
 
     all_docs = (
         db.query(Document)
-        .filter_by(contract_id=contract.id)
+        .filter_by(contract_id=contract.id, archived_at=None)
         .order_by(Document.effective_date.asc().nullslast(), Document.id.asc())
         .all()
     )
@@ -575,7 +580,7 @@ def contract_comparacao(
     contract = _get_contract(db, user, contract_id)
     all_docs = (
         db.query(Document)
-        .filter_by(contract_id=contract.id)
+        .filter_by(contract_id=contract.id, archived_at=None)
         .order_by(Document.effective_date.asc().nullslast(), Document.id.asc())
         .all()
     )
@@ -695,6 +700,8 @@ def contract_comparacao(
 
 
 def _map_audit_tipo(entity: str, action: str) -> str:
+    if action == "documento_removido":
+        return action
     if action == "alerta_simulado":
         return "alerta_simulado"
     if action in ("reset", "reset_demo"):
@@ -957,7 +964,7 @@ def list_questions(
     company_map = {c.id: c.name for c in db.query(Company).filter(Company.id.in_(company_ids)).all()}
     contract_ids = {q.contract_id for q in rows if q.contract_id is not None}
     contract_map = (
-        {c.id: c.code for c in db.query(Contract).filter(Contract.id.in_(contract_ids)).all()}
+        {c.id: c.code for c in db.query(Contract).filter(Contract.id.in_(contract_ids), Contract.archived_at.is_(None)).all()}
         if contract_ids
         else {}
     )
@@ -981,7 +988,9 @@ def list_questions(
             "answer": q.answer,
             "answered_by_name": user_map.get(q.answered_by) if q.answered_by else None,
             "answered_at": q.answered_at.isoformat() if q.answered_at else None,
-            "evidence": [_normalize_evidence(e) for e in (q.evidence_json or [])],
+            "evidence": [_normalize_evidence(e) for e in exclude_archived_sources(
+                q.evidence_json, archived_document_ids(db, q.contract_id)
+            )] if q.contract_id in contract_map or q.contract_id is None else [],
             "agent_trace_id": q.agent_trace_id,
             "from_chat": q.from_chat,
         }
@@ -1034,9 +1043,11 @@ def create_question(
 
 
 def _client_visible_evidence_index(db: Session, company_id: int, contract_id: int | None) -> dict[str, dict]:
-    doc_query = db.query(Document).filter_by(company_id=company_id, visibility="compartilhado")
+    doc_query = db.query(Document).filter_by(company_id=company_id, visibility="compartilhado", archived_at=None).join(
+        Contract
+    ).filter(Contract.archived_at.is_(None))
     if contract_id is not None:
-        doc_query = doc_query.filter_by(contract_id=contract_id)
+        doc_query = doc_query.filter(Document.contract_id == contract_id)
     shared_docs = doc_query.all()
     shared_doc_map = {d.id: d for d in shared_docs}
     shared_doc_ids = set(shared_doc_map.keys())
@@ -1055,7 +1066,7 @@ def _client_visible_evidence_index(db: Session, company_id: int, contract_id: in
         pub_query = pub_query.filter_by(contract_id=contract_id)
     else:
         company_contract_ids = [
-            row.id for row in db.query(Contract.id).filter_by(company_id=company_id).all()
+            row.id for row in db.query(Contract.id).filter_by(company_id=company_id, archived_at=None).all()
         ]
         if not company_contract_ids:
             return index

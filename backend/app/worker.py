@@ -9,6 +9,7 @@ from pypdf import PdfReader, PdfWriter
 from sqlalchemy import func
 
 from .analysis import prepare_findings
+from .contract_metadata import populate_metadata
 from .db import SessionLocal
 from .extraction import extract_and_save
 from .models import (
@@ -45,11 +46,10 @@ def _analyze_contract(db, contract, model_id=None, usage=None):
     )
     db.add(run)
     db.flush()
-    documents = db.query(Document).filter_by(contract_id=contract.id).all()
-    facts = db.query(DocumentFact).join(Document).filter(Document.contract_id == contract.id).all()
-    links = (
-        db.query(AmendmentLink).join(Document).filter(Document.contract_id == contract.id).all()
-    )
+    documents = db.query(Document).filter_by(contract_id=contract.id, archived_at=None).all()
+    document_ids = [document.id for document in documents]
+    facts = db.query(DocumentFact).filter(DocumentFact.document_id.in_(document_ids)).all()
+    links = db.query(AmendmentLink).filter(AmendmentLink.document_id.in_(document_ids)).all()
     resolved = resolve(contract, documents, facts, links)
     publications = {}
     for publication in db.query(Publication).filter_by(contract_id=contract.id, status="publicado"):
@@ -57,6 +57,7 @@ def _analyze_contract(db, contract, model_id=None, usage=None):
             "id": publication.id,
             "value_json": publication.value_json,
             "evidence_json": publication.evidence_json,
+            "calculation_json": publication.calculation_json,
         }
     current_seq = db.query(func.max(AnalysisRun.seq)).filter_by(contract_id=contract.id).scalar()
     outcome = prepare_findings(run.seq, current_seq, resolved, publications)
@@ -123,7 +124,9 @@ def process_document(document_id):
     db = SessionLocal()
     try:
         document = (
-            db.query(Document).filter_by(id=document_id).with_for_update(skip_locked=True).first()
+            db.query(Document).join(Contract).filter(
+                Document.id == document_id, Document.archived_at.is_(None), Contract.archived_at.is_(None)
+            ).with_for_update(of=Document, skip_locked=True).first()
         )
         if not document or document.processing_status not in ("pendente", "processando"):
             return
@@ -136,14 +139,18 @@ def process_document(document_id):
         document.pages = len(pages)
         db.commit()
         model_id, usage = extract_and_save(db, document, pages)
+        contract = db.query(Contract).filter_by(
+            id=document.contract_id, archived_at=None
+        ).with_for_update().first()
+        if not contract or not db.query(Document.id).filter_by(id=document_id, archived_at=None).scalar():
+            return
         document.processing_status = "concluido"
-        db.commit()
-        contract = db.query(Contract).filter_by(id=document.contract_id).first()
-        if contract:
-            _analyze_contract(db, contract, model_id, usage)
+        db.flush()
+        populate_metadata(db, contract, document, pages)
+        _analyze_contract(db, contract, model_id, usage)
     except Exception as exc:
         db.rollback()
-        failed = db.query(Document).filter_by(id=document_id).first()
+        failed = db.query(Document).filter_by(id=document_id, archived_at=None).first()
         if failed:
             failed.processing_status = "erro"
             failed.processing_error = str(exc)
@@ -156,7 +163,7 @@ def process_document(document_id):
 def requeue_stale():
     db = SessionLocal()
     try:
-        db.query(Document).filter_by(processing_status="processando").update(
+        db.query(Document).filter_by(processing_status="processando", archived_at=None).update(
             {"processing_status": "pendente"}, synchronize_session=False
         )
         db.query(AnalysisRun).filter_by(status="processando").update(
@@ -173,8 +180,9 @@ def worker_loop(interval=2):
         db = SessionLocal()
         try:
             document = (
-                db.query(Document).filter_by(processing_status="pendente")
-                .with_for_update(skip_locked=True).order_by(Document.uploaded_at).first()
+                db.query(Document).join(Contract).filter(
+                    Document.processing_status == "pendente", Document.archived_at.is_(None), Contract.archived_at.is_(None)
+                ).with_for_update(of=Document, skip_locked=True).order_by(Document.uploaded_at).first()
             )
             document_id = document.id if document else None
             if document:
@@ -203,7 +211,9 @@ def worker_loop(interval=2):
                     {"status": "superseded", "finished_at": datetime.now(timezone.utc)},
                     synchronize_session=False,
                 )
-                contract = db.query(Contract).filter_by(id=pending_run[1]).first()
+                contract = db.query(Contract).filter_by(
+                    id=pending_run[1], archived_at=None
+                ).with_for_update().first()
                 if contract:
                     _analyze_contract(db, contract)
                 else:

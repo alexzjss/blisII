@@ -7,13 +7,14 @@ import {
 } from "lucide-react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, categoryNames, moneyDate } from "./api";
+import { ContractActions, ContractForm, RemoveDocument } from "./ContractForm";
 import DecisionPipeline from "./DecisionPipeline";
 
 type User = { id: number; email: string; name: string; role: "advogado" | "cliente" | "admin"; company_id: number | null };
 type Evidence = { id: string; document_id: number; document_title: string; document_kind?: string; page: number; clause_ref: string; quote: string; quote_verified: boolean };
 type Rule = { value: any; status: string; evidence_count: number; evidence: Evidence[]; gap_reason?: string | null; calculation?: any };
 type ContractRow = {
-  id: number; company_id: number; code: string; supplier: string; title: string; end_date: string | null;
+  id: number; company_id: number; code: string; supplier: string; title: string | null; end_date: string | null;
   deadline?: string | null; rules: Record<string, Rule> & { atualizacao_em_revisao: boolean; alterado: boolean };
 };
 type Publisher = string | { name?: string } | null;
@@ -247,7 +248,7 @@ function CompaniesPage() {
   if (companies.isLoading) return <LoadingState />;
   if (companies.error) return <ErrorState error={companies.error as Error} />;
   return <>
-    <div className="page-intro"><div><span className="eyebrow">Escritório de advocacia</span><h1>Carteira de clientes</h1><p className="subtitle">Acompanhe as regras publicadas e os achados que precisam da sua revisão.</p></div><Link className="btn btn-gold" to="/chat"><Sparkles size={16} /> Perguntar à IA</Link></div>
+    <div className="page-intro"><div><span className="eyebrow">Escritório de advocacia</span><h1>Carteira de clientes</h1><p className="subtitle">Acompanhe as regras publicadas e os achados que precisam da sua revisão.</p></div><div className="detail-actions"><ContractForm /><Link className="btn btn-outline" to="/chat"><Sparkles size={16} /> Perguntar à IA</Link></div></div>
     <div className="grid company-grid">
       {companies.data?.map((company) => <CompanyCard key={company.id} company={company} questions={openQuestions.data || []} />)}
       {!companies.data?.length && <div className="card"><EmptyState title="Nenhuma empresa atribuída" detail="As empresas vinculadas à sua carteira aparecerão aqui." /></div>}
@@ -304,7 +305,9 @@ function Portfolio({ companyId, isClient }: { companyId: string; isClient: boole
         <h1>{isClient ? "Conclusões contratuais" : "Visão da carteira"}</h1>
         <p>{isClient ? "Consulte regras publicadas pelo escritório e confira as fontes de cada conclusão." : "Acompanhe os prazos de aviso, revise os achados e publique regras para a empresa."}</p>
       </div>
-      <Link className="btn btn-gold" to={isClient ? "/chat" : "/duvidas"}>{isClient ? <Sparkles size={17} /> : <CircleHelp size={17} />}{isClient ? "Perguntar à IA" : "Caixa de dúvidas"}</Link>
+      <div className="detail-actions">{!isClient && <ContractForm key={companyId} companyId={companyId} />}
+        <Link className={cx("btn", isClient ? "btn-gold" : "btn-outline")} to={isClient ? "/chat" : "/duvidas"}>{isClient ? <Sparkles size={17} /> : <CircleHelp size={17} />}{isClient ? "Perguntar à IA" : "Caixa de dúvidas"}</Link>
+      </div>
     </section>
     {isClient && pending > 0 && <div className="alert review-banner" role="status"><Clock3 size={20} /><div><strong>Atualização em revisão pelo escritório</strong><p>{pending === 1 ? "Um contrato tem atualização em análise." : `${pending} contratos têm atualizações em análise.`} As conclusões abaixo são as últimas publicadas.</p></div></div>}
     <div className={cx("grid kpi-grid", isClient && "client-kpis")}>
@@ -359,7 +362,7 @@ function PortfolioRow({ row, isClient }: { row: ContractRow; isClient: boolean }
   const status = row.rules.aviso_nao_renovacao?.status || row.rules.renovacao?.status || "sem_publicacao";
   const sourceCount = row.rules.aviso_nao_renovacao?.evidence_count || row.rules.renovacao?.evidence_count || 0;
   return <tr className={cx(rowPending && "changed-row")}>
-    <td><Link className="contract-link" to={`/contratos/${row.id}`}>{row.supplier} <ChevronRight size={14} /><br /><span className="muted">{row.code} · {row.title}</span></Link>{!isClient && row.rules.alterado && <span className="changed-mark">alterado</span>}</td>
+    <td><Link className="contract-link" to={`/contratos/${row.id}`}>{row.supplier || "Fornecedor não informado"} <ChevronRight size={14} /><br /><span className="muted">{row.code}{row.title && ` · ${row.title}`}</span></Link>{!isClient && row.rules.alterado && <span className="changed-mark">alterado</span>}</td>
     <td><span className={renewal === null ? "muted" : "strong"}>{renewal === null ? "—" : renewal ? "Sim" : "Não"}</span></td>
     <td className="strong">{noticeText(notice)}</td>
     <td><span className="strong">{row.deadline ? dateLabel(row.deadline) : "—"}</span></td>
@@ -383,6 +386,7 @@ function ContractPage({ user }: { user: User }) {
     queryClient.invalidateQueries({ queryKey: ["contract", id] });
     queryClient.invalidateQueries({ queryKey: ["contracts"] });
     queryClient.invalidateQueries({ queryKey: ["history", id] });
+    queryClient.invalidateQueries({ queryKey: ["prazos"] });
   };
   const tabs = isClient ? ["Resumo", "Documentos", "Histórico"] : ["Resumo", "Achados", "Documentos", "Histórico"];
   const processing = !isClient && contract.documents?.some((doc: any) => ["pendente", "processando"].includes(doc.processing_status));
@@ -390,15 +394,17 @@ function ContractPage({ user }: { user: User }) {
   const findings = contract.findings?.filter((item: any) => item.run_id === latestRun) || [];
   return <>
     <div className="detail-hero">
-      <div><Link to={isClient ? "/portal" : `/clientes/${contract.company_id}`} className="breadcrumb"><ArrowLeft size={13} /> Voltar à carteira</Link><div className="detail-code">{contract.code} · {contract.supplier}</div><h1>{contract.title}</h1><p className="subtitle">Vigência: {dateLabel(contract.start_date)} a {dateLabel(contract.end_date)}</p></div>
+      <div><Link to={isClient ? "/portal" : user.role === "admin" ? "/admin" : `/clientes/${contract.company_id}`} className="breadcrumb"><ArrowLeft size={13} /> Voltar à carteira</Link><div className="detail-code">{contract.code}{contract.supplier && ` · ${contract.supplier}`}</div><h1>{contract.title || "Contrato sem título"}</h1><p className="subtitle">Vigência: {dateLabel(contract.start_date)} a {dateLabel(contract.end_date)}</p></div>
       <div className="detail-actions">
         {user.role === "advogado" && <Link className="btn btn-outline" to="/como-decide" state={{ contractId: contract.id }}>Como o Klauz decide <ArrowRight size={15} /></Link>}
         <Link className="btn btn-outline" to={`/chat?contract_id=${contract.id}`}><Sparkles size={16} /> Perguntar à IA</Link>
         {!isClient && <button className="btn btn-gold" onClick={() => setTab("Documentos")}><UploadCloud size={16} /> Enviar documento</button>}
+        {!isClient && <ContractActions key={contract.id} contract={contract} onChanged={refresh} isAdmin={user.role === "admin"} />}
       </div>
     </div>
     {contract.rules?.atualizacao_em_revisao && isClient && <div className="alert review-banner" role="status"><Clock3 size={20} /><div><strong>Atualização em revisão pelo escritório</strong><p>As conclusões abaixo são as últimas publicadas.</p></div></div>}
     {processing && <div className="alert review-banner" role="status"><LoaderCircle size={19} className="animate-spin" /><div><strong>Documento em processamento</strong><p>Os dados serão atualizados automaticamente quando a análise terminar.</p></div></div>}
+    {!isClient && contract.documents?.some((doc: any) => doc.processing_status === "erro") && <div className="alert error" role="alert"><p>Não foi possível processar um documento. Veja os detalhes na aba Documentos.</p></div>}
     <div className="tabs" role="tablist">{tabs.map((item) => <button key={item} className={cx("tab", tab === item && "active")} onClick={() => setTab(item)} role="tab" aria-selected={tab === item}>{item}</button>)}</div>
     {tab === "Resumo" && <><NoticeChain contract={contract} finding={findings.find((item: any) => item.category === "aviso_nao_renovacao")} isClient={isClient} onReview={() => setTab("Achados")} /><ContractSummary contract={contract} isClient={isClient} /></>}
     {tab === "Achados" && !isClient && <FindingsPanel contract={contract} findings={findings} onChanged={refresh} />}
@@ -638,6 +644,7 @@ function DocumentsPanel({ contract, isClient, onChanged }: { contract: any; isCl
         </span>
         {document.processing_status === "erro" && !isClient && <button className="btn btn-outline" onClick={() => retry.mutate(document.id)}>Tentar novamente</button>}
         <a className="icon-btn" href={`/api/documents/${document.id}/file`} target="_blank" rel="noreferrer" title="Abrir PDF"><Download size={15} /></a>
+        {!isClient && <RemoveDocument id={document.id} title={document.title} onChanged={onChanged} />}
       </div>
     </div>)}
   </section>;
@@ -646,7 +653,7 @@ function DocumentsPanel({ contract, isClient, onChanged }: { contract: any; isCl
 function HistoryPanel({ contractId, publications, isClient }: { contractId: string; publications: Publication[]; isClient: boolean }) {
   const history = useQuery<any[]>({ queryKey: ["history", contractId], queryFn: () => api(`/contracts/${contractId}/history`), enabled: !isClient });
   const activity = history.data?.filter((item) => item.entity !== "publication");
-  const actions: Record<string, string> = { uploaded: "Documento enviado", confirmar: "Achado confirmado", corrigir: "Achado corrigido", manter_pendente: "Achado mantido em revisão" };
+  const actions: Record<string, string> = { uploaded: "Documento enviado", confirmar: "Achado confirmado", corrigir: "Achado corrigido", manter_pendente: "Achado mantido em revisão", contrato_criado: "Contrato criado", contrato_editado: "Contrato editado", documento_removido: "Documento removido" };
   const versions = [...publications].sort((a, b) =>
     (b.published_at || "").localeCompare(a.published_at || "") || b.id - a.id);
   return <div className="grid"><section className="card panel"><h2>Histórico de publicações</h2>
