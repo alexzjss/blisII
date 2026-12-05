@@ -11,7 +11,7 @@ def test_fully_cited_contractual_answer_is_verified():
         }]},
     }]
 
-    cleaned, verification = verify_answer(answer, calls)
+    cleaned, verification = verify_answer(answer, calls, source_ids={"1:1:3.2."})
 
     assert cleaned == answer
     assert verification == {
@@ -29,7 +29,7 @@ def test_citation_after_sentence_punctuation_counts_as_source():
         }]},
     }]
 
-    _, verification = verify_answer(answer, calls)
+    _, verification = verify_answer(answer, calls, source_ids={"1:1:3.2."})
 
     assert verification == {
         "status": "verificada", "frases_total": 1, "frases_sem_fonte": [],

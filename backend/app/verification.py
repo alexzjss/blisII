@@ -82,32 +82,6 @@ def _walk(value):
             yield from _walk(child)
 
 
-def _returned_sources(tool_calls):
-    sources = set()
-    for call in tool_calls or []:
-        for item in _walk(call.get("result", {})):
-            evidence_id = item.get("id")
-            if evidence_id and (
-                item.get("external") is True
-                or item.get("document_id") is not None
-                or isinstance(item.get("quote"), str)
-            ):
-                sources.add(str(evidence_id))
-            calculation = item.get("calculation")
-            if isinstance(calculation, dict):
-                sources.update(
-                    str(evidence_id)
-                    for evidence_id in calculation.get("evidence_ids", []) or []
-                    if evidence_id
-                )
-            sources.update(
-                str(evidence_id)
-                for evidence_id in item.get("evidence_ids", []) or []
-                if evidence_id
-            )
-    return sources
-
-
 def _norma_key(value):
     normalized = _normalize(value)
     aliases = {
@@ -162,16 +136,16 @@ def _is_factual(sentence):
     return bool(_FACTUAL.search(normalized))
 
 
-def verify_answer(answer, tool_calls):
+def verify_answer(answer, tool_calls, *, source_ids=()):
     answer = str(answer or "")
-    valid_sources = _returned_sources(tool_calls)
+    valid_sources = {str(source_id) for source_id in source_ids}
     searched_law, returned_articles = _returned_articles(tool_calls)
     invalid_markers = set()
     for source_id in _MARKER.findall(answer):
         if source_id not in valid_sources:
             invalid_markers.add(source_id)
     clean_answer = _MARKER.sub(
-        lambda match: match.group(0) if match.group(1) in valid_sources else "",
+        lambda match: f"[[fonte:{match.group(1)}]]" if match.group(1) in valid_sources else "",
         answer,
     )
     clean_answer = re.sub(r"\s+([,.;!?])", r"\1", clean_answer)

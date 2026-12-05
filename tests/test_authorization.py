@@ -359,7 +359,7 @@ def test_document_search_only_returns_company_shared_documents_for_client(scoped
 def test_document_search_evidence_is_indexed_for_citation_chips():
     evidence = {
         "id": "7:2:Cláusula 4", "document_id": 7, "page": 2,
-        "quote": "Trecho literal do documento.",
+        "quote": "Trecho literal do documento.", "quote_verified": True,
     }
     index = {}
     required_ids = set()
@@ -476,6 +476,7 @@ def test_citation_index_resolves_calculation_ids_from_other_tool_results():
         "document_id": 4,
         "page": 1,
         "quote": "prazo de quinze dias",
+        "quote_verified": True,
     }
     index = {}
     required_ids = set()
