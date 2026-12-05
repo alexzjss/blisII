@@ -102,8 +102,38 @@ export async function startRecording({ signal, onLevel, onFinish, onError }: {
   } catch (error) { abort(); throw error; }
 }
 
+function speakableTables(text: string) {
+  const lines = text.split(/\r?\n/).map((original) => {
+    const prefix = /^(?: {0,3}>[ \t]?)+/.exec(original)?.[0] ?? "";
+    return { original, content: original.slice(prefix.length), depth: prefix.replace(/[^>]/g, "").length };
+  });
+  const separator = /^\s*\|?\s*:?-+:?(?:\s*\|\s*:?-+:?)*\s*\|?\s*$/;
+  const blockStart = /^ {0,3}(?:#{1,6}(?:\s|$)|(?:[-+*]|\d{1,9}[.)])[ \t]|`{3,}|~{3,}|(?:[-*_][ \t]*){3,}$)/;
+  const row = (line: string) => line.trim().replace(/^\||\|$/g, "")
+    .split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|")).filter(Boolean).join("; ");
+  const result: string[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    const { original, content, depth } = lines[index];
+    const divider = lines[index + 1];
+    if (!content.includes("|") || divider?.depth !== depth || !divider.content.includes("|") || !separator.test(divider.content)) {
+      result.push(original);
+      continue;
+    }
+    const rows = [row(content)];
+    index++;
+    while (index + 1 < lines.length) {
+      const next = lines[index + 1];
+      if (next.depth !== depth || !next.content.trim() || blockStart.test(next.content)) break;
+      rows.push(row(next.content));
+      index++;
+    }
+    result.push(rows.filter(Boolean).join(". ") + ".");
+  }
+  return result.join("\n");
+}
+
 export function spokenText(text: string) {
-  return text.replace(/\[\[(?:fonte|cita[cç][aã]o|extern[ao]):[^\]]*\]\]/gi, "")
+  return speakableTables(text.replace(/\[\[(?:fonte|cita[cç][aã]o|extern[ao]):[^\]]*\]\]/gi, ""))
     .replace(/\[([^\]]+)\]\((?:[^()]+|\([^()]*\))*\)/g, "$1")
     .replace(/!\[([^\]]*)\]/g, "$1")
     .replace(/^\s{0,3}(?:>\s*|[-+]\s+|#{1,6}\s+)/gm, "")
