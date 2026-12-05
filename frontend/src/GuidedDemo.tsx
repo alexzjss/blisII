@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, CheckCircle2, Download, FileText, Pause, Play, RotateCcw } from "lucide-react";
+import { ArrowLeft, ArrowRight, Download, FileText, Pause, Play, RotateCcw } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Overlay, SectionIntro } from "./ExtensionUi";
