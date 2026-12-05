@@ -113,10 +113,11 @@ def test_fallback_verification_is_persisted_and_forwarding_is_true():
 
     result = _persist_trace(
         db, user, None, "pergunta", "IA indisponível", [], None, 0, [],
-        suggest=True, verification=fallback,
+        company_ids=[2], suggest=True, verification=fallback,
     )
 
     assert db.added.verification_json == fallback
+    assert db.added.scope_company_ids_json == [2]
     assert result["verificacao"] == fallback
     assert result["sugerir_encaminhamento"] is True
     assert result["suggest_question"] is True

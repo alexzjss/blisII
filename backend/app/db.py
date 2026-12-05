@@ -89,3 +89,7 @@ def create_tables(target_engine=None):
             connection.execute(text(
                 "ALTER TABLE agent_traces ADD COLUMN verification_json JSON"
             ))
+        if "scope_company_ids_json" not in trace_columns:
+            connection.execute(text(
+                "ALTER TABLE agent_traces ADD COLUMN scope_company_ids_json JSON"
+            ))

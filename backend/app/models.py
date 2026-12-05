@@ -207,6 +207,7 @@ class AgentTrace(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     company_id: Mapped[int | None] = mapped_column(ForeignKey("companies.id"), nullable=True)
+    scope_company_ids_json: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
     contract_id: Mapped[int | None] = mapped_column(ForeignKey("contracts.id"), nullable=True)
     question: Mapped[str] = mapped_column(Text)
     tool_calls_json: Mapped[list] = mapped_column(JSON, default=list)
