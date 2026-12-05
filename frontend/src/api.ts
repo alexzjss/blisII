@@ -37,7 +37,7 @@ export const moneyDate = (date?: string | null) =>
   date ? calendarDate.format(new Date(`${date.slice(0, 10)}T12:00:00Z`)) : "—";
 
 export const formatDatesInText = (text: string) =>
-  text.replace(/(?<![\p{L}\p{N}_./-])(\d{4})-(\d{2})-(\d{2})(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}])/gu, "$3/$2/$1");
+  text.replace(/(^|[^\p{L}\p{N}_./-])(\d{4})-(\d{2})-(\d{2})(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}])/gu, "$1$4/$3/$2");
 
 export const categoryNames: Record<string, string> = {
   renovacao: "Renovação",
@@ -47,5 +47,5 @@ export const categoryNames: Record<string, string> = {
   limitacao_responsabilidade: "Limitação de responsabilidade",
 };
 
-const categoryKeys = new RegExp(`(?<![\\p{L}\\p{N}_./-])(?:${Object.keys(categoryNames).join("|")})(?![\\p{L}\\p{N}_/-]|\\.[\\p{L}\\p{N}])`, "gu");
-export const labelCategories = (text: string) => text.replace(categoryKeys, (key) => categoryNames[key]);
+const categoryKeys = new RegExp(`(^|[^\\p{L}\\p{N}_./-])(${Object.keys(categoryNames).join("|")})(?![\\p{L}\\p{N}_/-]|\\.[\\p{L}\\p{N}])`, "gu");
+export const labelCategories = (text: string) => text.replace(categoryKeys, (_, prefix, key) => prefix + categoryNames[key]);
