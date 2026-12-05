@@ -48,7 +48,7 @@ export function DeadlinesPage({ user }: { user: User }) {
       action={<div className="status-group"><CalendarExport />{!client && <button className="btn btn-gold" onClick={() => simulation.mutate()} disabled={simulation.isPending}><Mail size={17} /> {simulation.isPending ? "Simulando…" : "Simular alertas"}</button>}</div>} />
     <LoadNotice loading={deadlines.isLoading} error={deadlines.error || simulation.error} />
     {deadlines.data && <>
-      <ContractCalendar today={deadlines.data.hoje} deadlines={items} contracts={portfolio.data?.rows || []} />
+      <ContractCalendar today={deadlines.data.hoje} deadlines={items} contracts={portfolio.data?.rows || []} publishedOnly={client} />
       <div className="deadline-bands">{bands.map(({ id, label, tone }) => {
         const rows = items.filter((item) => item.faixa === id).sort((a, b) => a.dias_restantes - b.dias_restantes);
         return <section className={`card panel deadline-band deadline-${tone}`} key={id}>

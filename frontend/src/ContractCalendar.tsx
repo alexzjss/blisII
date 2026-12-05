@@ -9,7 +9,7 @@ const monthFormat = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "num
 const weekdays = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 const makeDay = (value: Date) => value.toISOString().slice(0, 10);
 
-export default function ContractCalendar({ today, deadlines, contracts }: { today: string; deadlines: Deadline[]; contracts: ContractRow[] }) {
+export default function ContractCalendar({ today, deadlines, contracts, publishedOnly = false }: { today: string; deadlines: Deadline[]; contracts: ContractRow[]; publishedOnly?: boolean }) {
   const [monthOffset, setMonthOffset] = useState(0);
   const [selected, setSelected] = useState(today);
   const reference = new Date(today + "T12:00:00Z");
@@ -20,8 +20,16 @@ export default function ContractCalendar({ today, deadlines, contracts }: { toda
   const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   const events = useMemo(() => [
     ...deadlines.map((item) => ({ id: item.contract_id, code: item.code, date: item.data_limite, label: "Aviso de não renovação" })),
-    ...contracts.flatMap((contract) => contract.end_date ? [{ id: contract.id, code: contract.code, date: contract.end_date, label: "Fim de vigência" }] : []),
-  ], [contracts, deadlines]);
+    ...contracts.flatMap((contract) => {
+      const term = contract.rules.vigencia;
+      const date: unknown = publishedOnly
+        ? term?.status === "publicado" ? term.value?.data_termino ?? term.value?.end_date : null
+        : contract.end_date;
+      return typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)
+        ? [{ id: contract.id, code: contract.code, date, label: "Fim de vigência" }]
+        : [];
+    }),
+  ], [contracts, deadlines, publishedOnly]);
   const selection = selected.startsWith(prefix) ? selected : makeDay(first);
   const visible = events.filter((event) => event.date.startsWith(prefix));
   const onDay = visible.filter((event) => event.date === selection);
