@@ -1,3 +1,4 @@
+import html
 import json
 import logging
 import os
@@ -13,6 +14,7 @@ from . import basaltu
 from .models import (
     AgentTrace,
     AnalysisRun,
+    Clause,
     Company,
     Contract,
     Document,
@@ -31,6 +33,7 @@ TOOL_SPECS = [
     {"toolSpec": {"name": "listar_carteira", "description": "Lista a carteira permitida ao usuário.", "inputSchema": {"json": {"type": "object", "properties": {}, "required": []}}}},
     {"toolSpec": {"name": "consultar_regra", "description": "Consulta uma regra de contrato sob o escopo do usuário.", "inputSchema": {"json": {"type": "object", "properties": {"contrato": {"type": "string"}, "categoria": {"type": "string", "enum": list(CATEGORIES)}}, "required": ["contrato", "categoria"]}}}},
     {"toolSpec": {"name": "consultar_historico", "description": "Consulta publicações e histórico acessíveis do contrato.", "inputSchema": {"json": {"type": "object", "properties": {"contrato": {"type": "string"}}, "required": ["contrato"]}}}},
+    {"toolSpec": {"name": "buscar_nos_documentos", "description": "Busca trechos literais de documentos visíveis ao usuário. Use para perguntas sobre documentos ou temas fora das regras estruturadas.", "inputSchema": {"json": {"type": "object", "properties": {"consulta": {"type": "string"}, "contrato": {"type": "string"}}, "required": ["consulta"]}}}},
     {"toolSpec": {"name": "pesquisar_legislacao", "description": "Retorna trechos externos. Afirme apenas o conteúdo literal de trechos diretamente pertinentes e cite o ID retornado. Se forem tangenciais, diga que a pesquisa não encontrou regra específica e recomende análise jurídica; não use conhecimento próprio nem extrapole.", "inputSchema": {"json": {"type": "object", "properties": {"consulta": {"type": "string"}, "tipo": {"type": "string", "enum": ["legislacao", "precedentes"], "default": "legislacao"}}, "required": ["consulta"]}}}},
 ]
 
@@ -48,6 +51,110 @@ def _contract(db, user, query):
     return contract
 
 
+_SEARCH_STOP_WORDS = {
+    "a", "as", "ao", "aos", "com", "da", "das", "de", "do", "dos", "e", "em",
+    "o", "os", "para", "por", "que", "sobre", "um", "uma", "documento", "diz",
+}
+
+
+def _search_normalize(value):
+    text = unicodedata.normalize("NFD", str(value or "").casefold())
+    return "".join(
+        character for character in text
+        if unicodedata.category(character) != "Mn"
+    )
+
+
+def _search_words(value):
+    return re.findall(r"\w+", _search_normalize(value))
+
+
+def _search_documents(db, user, query, contract_query=None):
+    company_ids = assigned_company_ids(db, user)
+    terms = [
+        term for term in _search_words(query)
+        if term not in _SEARCH_STOP_WORDS and (len(term) > 1 or term.isdigit())
+    ]
+    if not company_ids or not terms:
+        return {"resultados": []}
+    clauses = (
+        db.query(Clause, Document)
+        .join(Document, Clause.document_id == Document.id)
+        .filter(Document.company_id.in_(company_ids))
+    )
+    if user.role == "cliente":
+        clauses = clauses.filter(
+            Document.company_id == user.company_id,
+            Document.visibility == "compartilhado",
+        )
+    if contract_query:
+        contract = _contract(db, user, str(contract_query))
+        clauses = clauses.filter(Document.contract_id == contract.id)
+
+    matches = []
+    for clause, document in clauses.all():
+        title_words = set(_search_words(document.title))
+        clause_words = set(_search_words(clause.text))
+        available_words = title_words | clause_words
+        distinct_terms = set(terms)
+        count = sum(term in available_words for term in distinct_terms)
+        if count < min(2, len(distinct_terms)):
+            continue
+        score = count / len(distinct_terms)
+        if all(term in title_words for term in distinct_terms):
+            score += 1
+        matches.append((score, clause, document))
+    matches.sort(key=lambda match: (-match[0], match[2].id, match[1].id))
+    matches = matches[:5]
+    if not matches:
+        return {"resultados": []}
+
+    contract_ids = {document.contract_id for _, _, document in matches}
+    published_document_ids = {
+        str(evidence.get("document_id"))
+        for publication in db.query(Publication).filter(
+            Publication.contract_id.in_(contract_ids),
+            Publication.status == "publicado",
+        ).all()
+        for evidence in publication.evidence_json or []
+    }
+    results = []
+    for _, clause, document in matches:
+        if document.extraction_warning:
+            situation = "documento divergente do contrato"
+        elif (
+            document.kind == "minuta"
+            or document.extracted_formalized is False
+            or document.formal_status not in ("formalizado", "assinado")
+        ):
+            situation = "minuta não assinada"
+        elif str(document.id) in published_document_ids:
+            situation = "regra publicada"
+        else:
+            situation = "documento ainda não revisado"
+        quote = (clause.text or "")[:600]
+        if not quote:
+            continue
+        evidence = {
+            "id": f"{document.id}:{clause.page}:{clause.clause_ref}",
+            "document_id": document.id,
+            "document_title": document.title,
+            "document_kind": document.kind,
+            "page": clause.page,
+            "clause_ref": clause.clause_ref,
+            "quote": quote,
+            "quote_verified": quote in clause.text,
+        }
+        results.append({
+            "evidence": evidence,
+            "documento": document.title,
+            "tipo": document.kind,
+            "formal_status": document.formal_status,
+            "situacao": situation,
+        })
+    return {"resultados": results}
+
+
 def execute_tool(db: Session, user, name, args):
     company_ids = assigned_company_ids(db, user)
     client = user.role == "cliente"
@@ -60,6 +167,13 @@ def execute_tool(db: Session, user, name, args):
             "resumido": True,
         })
         return _compact_external_results(result, tipo)
+    if name == "buscar_nos_documentos":
+        return _search_documents(
+            db,
+            user,
+            str(args.get("consulta", "")),
+            args.get("contrato"),
+        )
     if name == "listar_carteira":
         rows = []
         contracts = db.query(Contract).filter(Contract.company_id.in_(company_ids), Contract.archived_at.is_(None)).all()
@@ -250,6 +364,8 @@ def _citation_index(value, index, required_ids):
             for item in evidence:
                 if isinstance(item, dict) and item.get("id"):
                     index.setdefault(item["id"], item)
+        elif isinstance(evidence, dict) and evidence.get("id"):
+            index.setdefault(evidence["id"], evidence)
         calculation = value.get("calculation")
         if isinstance(calculation, dict):
             required_ids.update(
@@ -321,6 +437,22 @@ def _complete_citation(item):
     )
 
 
+def _document_data(value):
+    if isinstance(value, list):
+        return [_document_data(item) for item in value]
+    if isinstance(value, dict):
+        is_document_evidence = value.get("document_id") is not None and not value.get("external")
+        return {
+            key: (
+                f"<documento>{html.escape(child)}</documento>"
+                if is_document_evidence and key in ("quote", "trecho") and isinstance(child, str)
+                else _document_data(child)
+            )
+            for key, child in value.items()
+        }
+    return value
+
+
 def ask_agent(db: Session, user, question, contract_id=None):
     started = time.monotonic()
     tool_calls = []
@@ -378,7 +510,7 @@ def ask_agent(db: Session, user, question, contract_id=None):
                 tool_calls.append(call)
                 tool_results.append({"toolResult": {
                     "toolUseId": use["toolUseId"],
-                    "content": [{"json": {"resultado": result}}],
+                    "content": [{"json": {"resultado": _document_data(result)}}],
                 }})
             if not tool_results:
                 answer = "".join(block.get("text", "") for block in assistant.get("content", []))
