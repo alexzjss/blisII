@@ -143,12 +143,10 @@ def _cap_base(limit):
     return None
 
 
-def _limit_number(value):
-    direct = value.get("valor")
+def _limit_number(direct, text):
     if isinstance(direct, (int, float)) and not isinstance(direct, bool):
         return direct
-    text = str(value.get("limite") or value.get("limit") or value.get("cap") or "")
-    match = re.search(r"R\$\s*([\d.]+)(?:,(\d{1,2}))?", text, re.IGNORECASE)
+    match = re.search(r"R\$\s*(\d[\d.]*)(?:,(\d{1,2}))?", text, re.IGNORECASE)
     if not match:
         return None
     whole = int(match.group(1).replace(".", ""))
@@ -189,7 +187,7 @@ def _structured_value(category, facts):
             "unidade": _unit(values, summaries),
             "multa": str(multa) if multa is not None else None,
             "resumo": "; ".join(summaries) or "Rescisão não localizada nos fatos extraídos.",
-        }
+        }, None
     if category == "limitacao_responsabilidade":
         if not values:
             return {
@@ -197,7 +195,7 @@ def _structured_value(category, facts):
                 "base": None,
                 "valor": None,
                 "resumo": "Limitação de responsabilidade não localizada nos fatos extraídos.",
-            }
+            }, None
         selected = next(
             (
                 value for value in reversed(values)
@@ -240,13 +238,17 @@ def _structured_value(category, facts):
             if exception_summary not in summary:
                 summary = f"{summary}; {exception_summary}" if summary else exception_summary
         raw_base = selected.get("base")
+        amount = _limit_number(selected.get("valor"), limit_text)
+        gap = None
+        if kind == "teto" and amount is None and re.search(r"R\$", limit_text, re.IGNORECASE):
+            gap = "Valor monetário do limite de responsabilidade não identificado."
         return {
             "tipo": kind,
             "base": str(raw_base) if raw_base else _cap_base(limit_text),
-            "valor": _limit_number(selected),
+            "valor": amount,
             "resumo": summary or "Limitação de responsabilidade não localizada nos fatos extraídos.",
-        }
-    return _value(facts[-1]) if facts else None
+        }, gap
+    return (_value(facts[-1]) if facts else None), None
 
 
 def _normalize(value):
@@ -496,8 +498,9 @@ def resolve(contract, documents, facts, links):
     output = {}
     for category in CATEGORIES:
         rule = ResolvedRule(ignored=list(ignored_global))
+        value_gap = None
         if category in ("rescisao", "limitacao_responsabilidade"):
-            rule.value = _structured_value(category, [])
+            rule.value, value_gap = _structured_value(category, [])
         chain: list[dict] = []
         base_facts = []
         if base:
@@ -511,13 +514,8 @@ def resolve(contract, documents, facts, links):
             base_facts.sort(key=lambda fact: (
                 int(_get(fact, "page", 1) or 1), str(_get(fact, "clause_ref", ""))
             ))
-            fact = base_facts[-1]
             chain.extend(_evidence(base, item) for item in base_facts)
-            rule.value = (
-                _structured_value(category, base_facts)
-                if category in ("rescisao", "limitacao_responsabilidade")
-                else _value(fact)
-            )
+            rule.value, value_gap = _structured_value(category, base_facts)
             if any(not _get(item, "quote_verified", False) for item in base_facts):
                 rule.gap_reason = "Trecho citado não foi localizado no texto da página."
 
@@ -533,14 +531,9 @@ def resolve(contract, documents, facts, links):
             candidates.sort(key=lambda fact: (
                 int(_get(fact, "page", 1) or 1), str(_get(fact, "clause_ref", ""))
             ))
-            fact = candidates[-1]
             chain.extend(_evidence(amendment, item) for item in candidates)
             applicable_facts.extend(candidates)
-            rule.value = (
-                _structured_value(category, candidates)
-                if category in ("rescisao", "limitacao_responsabilidade")
-                else _value(fact)
-            )
+            rule.value, value_gap = _structured_value(category, candidates)
             if _has_conflict(category, candidates):
                 conflicts[category].append("Conflito entre fatos do aditivo.")
             if any(not _get(item, "quote_verified", False) for item in candidates):
@@ -569,6 +562,7 @@ def resolve(contract, documents, facts, links):
                 rule.gap_reason = "; ".join(dict.fromkeys(conflicts[category]))
         if not applicable_facts:
             rule.gap_reason = rule.gap_reason or MISSING_CLAUSE
+        rule.gap_reason = rule.gap_reason or value_gap
         rule.evidence = list(reversed(chain))
         if any(str(item.get("document_id")) in ocr_document_ids for item in rule.evidence):
             rule.gap_reason = OCR_REVIEW_REASON
