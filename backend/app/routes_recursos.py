@@ -745,6 +745,11 @@ def _audit_resumo(ev: AuditEvent, tipo: str, pub_by_id: dict[int, Publication]) 
     if tipo == "reset":
         return "Reiniciou base de demonstração"
     if tipo == "processamento":
+        if ev.action == "processamento":
+            if data.get("status") == "erro":
+                return f"Falha ao processar documento #{ev.entity_id}"
+            if data.get("status") == "concluido":
+                return f"Processou documento #{ev.entity_id} · {data.get('facts', 0)} fato(s)"
         return f"Processamento ({ev.action})"
     return f"{ev.entity}: {ev.action}"
 
