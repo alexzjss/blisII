@@ -1,6 +1,6 @@
 import hashlib
 import json
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -51,6 +51,213 @@ def _load_dataset():
     if not DATASET_PATH.exists():
         raise FileNotFoundError(f"Dataset não encontrado: {DATASET_PATH}")
     return json.loads(DATASET_PATH.read_text(encoding="utf-8"))
+
+
+def _seed_demo_extras(db, contract_rows, user_ids):
+    now = datetime.now(timezone.utc)
+    today = date.today()
+    contracts = {row.code: row for row in contract_rows.values()}
+    lawyer = user_ids["helena@klauz.demo"]
+    clients = {
+        "aurora": user_ids["compras@aurora.demo"],
+        "horizonte": user_ids["juridico@horizonte.demo"],
+    }
+
+    def published_source(contract, preferred_category):
+        publications = db.query(Publication).filter_by(
+            contract_id=contract.id, status="publicado"
+        ).order_by(Publication.id.desc()).all()
+        publications.sort(key=lambda row: row.category != preferred_category)
+        for publication in publications:
+            for evidence in publication.evidence_json or []:
+                document_id = evidence.get("document_id")
+                if not evidence.get("id") or evidence.get("quote_verified") is not True:
+                    continue
+                document = db.query(Document).filter(
+                    Document.id == document_id,
+                    Document.contract_id == contract.id,
+                    Document.company_id == contract.company_id,
+                    Document.archived_at.is_(None),
+                    Document.visibility == "compartilhado",
+                    Document.alerta_seguranca.is_(None),
+                ).first()
+                if document:
+                    return publication, dict(evidence), document
+        raise RuntimeError(f"Fonte publicada não encontrada para {contract.code}.")
+
+    def answer_for(source):
+        publication, evidence, document = source
+        quote = evidence.get("quote") or "Trecho publicado no documento."
+        return (
+            f"A regra publicada sobre {publication.category.replace('_', ' ')} consta em "
+            f"{document.title}: “{quote}” [[fonte:{evidence['id']}]]."
+        )
+
+    def add_trace(client, contract, question, source, days_ago):
+        publication, evidence, _ = source
+        trace = AgentTrace(
+            user_id=client.id,
+            company_id=contract.company_id,
+            scope_company_ids_json=[contract.company_id],
+            contract_id=contract.id,
+            question=question,
+            tool_calls_json=[{
+                "name": "consultar_regra",
+                "args": {"contrato": contract.code, "categoria": publication.category},
+                "result": {"status": "revisado", "evidence": [evidence]},
+            }],
+            answer=answer_for(source),
+            model_id="demo-synthetic",
+            tokens=146,
+            duration_ms=1280,
+            verification_json={"status": "verificada"},
+            created_at=now - timedelta(days=days_ago),
+        )
+        db.add(trace)
+        db.flush()
+        return trace
+
+    def add_question(client, contract, text, *, source=None, trace=None, days_ago):
+        answered = source is not None
+        created_at = now - timedelta(days=days_ago)
+        question = Question(
+            company_id=contract.company_id,
+            contract_id=contract.id,
+            author_id=client.id,
+            text=text,
+            status="respondida" if answered else "aberta",
+            answer=answer_for(source) if answered else None,
+            answered_by=lawyer.id if answered else None,
+            answered_at=created_at + timedelta(hours=4) if answered else None,
+            from_chat=trace is not None,
+            chat_context_json={"origem": "demo"} if trace else None,
+            evidence_json=[source[1]] if answered else [],
+            agent_trace_id=trace.id if trace else None,
+            created_at=created_at,
+        )
+        db.add(question)
+        return question
+
+    aurora_beta = contracts["CT-AUR-002"]
+    aurora_gama = contracts["CT-AUR-003"]
+    horizonte = contracts["CT-HOR-001"]
+    aurora_client = clients["aurora"]
+    horizonte_client = clients["horizonte"]
+
+    aurora_notice = published_source(aurora_beta, "aviso_nao_renovacao")
+    horizonte_notice = published_source(horizonte, "aviso_nao_renovacao")
+    aurora_chat_question = "Qual é a antecedência mínima para não renovar o CT-AUR-002?"
+    horizonte_chat_question = "Qual é a antecedência mínima para não renovar o CT-HOR-001?"
+    aurora_trace = add_trace(
+        aurora_client, aurora_beta, aurora_chat_question, aurora_notice, days_ago=6
+    )
+    horizonte_trace = add_trace(
+        horizonte_client, horizonte, horizonte_chat_question, horizonte_notice, days_ago=4
+    )
+    add_question(
+        aurora_client, aurora_beta, aurora_chat_question, source=aurora_notice,
+        trace=aurora_trace, days_ago=7,
+    )
+    add_question(
+        aurora_client, aurora_beta,
+        "A comunicação de não renovação do CT-AUR-002 deve ser feita por escrito?",
+        source=aurora_notice, days_ago=5,
+    )
+    add_question(
+        aurora_client, aurora_beta,
+        "Qual é o prazo de pagamento das faturas mensais do CT-AUR-002?",
+        days_ago=2,
+    )
+    add_question(
+        horizonte_client, horizonte, horizonte_chat_question, source=horizonte_notice,
+        trace=horizonte_trace, days_ago=5,
+    )
+    add_question(
+        horizonte_client, horizonte,
+        "O reajuste pelo IPCA ocorre no aniversário do CT-HOR-001?",
+        days_ago=1,
+    )
+
+    negotiation_specs = (
+        ("CT-AUR-002", 150, "proposta", "A Beta propôs reajuste anual pelo IPCA, com envio da memória de cálculo antes do aniversário contratual.", "compartilhado"),
+        ("CT-AUR-002", 120, "reuniao", "Reunião interna: avaliar o impacto do reajuste e negociar um limite anual antes da formalização.", "interno"),
+        ("CT-AUR-003", 85, "aprovacao", "Compras Aurora aprovou o prazo de pagamento em 30 dias, pendente de assinatura do aditivo.", "compartilhado"),
+        ("CT-AUR-003", 45, "registro", "A Gama confirmou por e-mail que a multa rescisória será discutida na próxima rodada.", "compartilhado"),
+        ("CT-HOR-001", 70, "proposta", "A Alfa propôs manter o reajuste anual pelo IPCA e enviar os comprovantes com 30 dias de antecedência.", "compartilhado"),
+        ("CT-HOR-001", 28, "reuniao", "Reunião interna: jurídico revisará o cronograma de pagamento antes de responder à proposta.", "interno"),
+    )
+    for code, days_ago, kind, content, visibility in negotiation_specs:
+        contract = contracts[code]
+        db.add(NegotiationRecord(
+            contract_id=contract.id,
+            company_id=contract.company_id,
+            author_id=lawyer.id,
+            occurred_on=today - timedelta(days=days_ago),
+            kind=kind,
+            content=content,
+            visibility=visibility,
+        ))
+
+    db.add_all([
+        AlertConfig(
+            user_id=lawyer.id, company_id=None,
+            antecedencias=[90, 60, 30, 7],
+            categorias=["aviso_nao_renovacao", "termino_vigencia"],
+            canais=["app", "email_simulado"], ativo=True,
+        ),
+        AlertConfig(
+            user_id=aurora_client.id, company_id=aurora_beta.company_id,
+            antecedencias=[60, 15],
+            categorias=["aviso_nao_renovacao", "termino_vigencia"],
+            canais=["app", "email_simulado"], ativo=True,
+        ),
+    ])
+
+    def add_audit(contract, entity, entity_id, action, actor, days_ago, details=None):
+        data = {
+            "contract_id": contract.id,
+            "company_id": contract.company_id,
+            **(details or {}),
+        }
+        db.add(AuditEvent(
+            entity=entity,
+            entity_id=entity_id,
+            action=action,
+            actor_id=actor.id,
+            data_json=data,
+            created_at=now - timedelta(days=days_ago),
+        ))
+
+    add_audit(
+        aurora_beta, "publication", aurora_notice[0].id, "seed_published", lawyer, 8,
+        {"finding_id": aurora_notice[0].finding_id},
+    )
+    add_audit(
+        aurora_beta, "review", aurora_notice[0].finding_id or aurora_notice[0].id,
+        "confirmar", lawyer, 7, {"justification": "Revisão sintética da regra publicada."},
+    )
+    add_audit(
+        aurora_beta, "exportacao", aurora_client.id, "exportacao", lawyer, 6,
+        {"escopo": "empresa", "formato": "zip"},
+    )
+    add_audit(
+        aurora_beta, "auth", aurora_client.id, "login", aurora_client, 5,
+    )
+    add_audit(
+        horizonte, "publication", horizonte_notice[0].id, "seed_published", lawyer, 4,
+        {"finding_id": horizonte_notice[0].finding_id},
+    )
+    add_audit(
+        horizonte, "auth", horizonte_client.id, "login", horizonte_client, 3,
+    )
+    add_audit(
+        aurora_beta, "contract", aurora_beta.id, "etapa", lawyer, 2,
+        {"de": "negociacao", "para": "vigente"},
+    )
+    add_audit(
+        horizonte, "contract", horizonte.id, "etapa", lawyer, 1,
+        {"de": "negociacao", "para": "vigente"},
+    )
 
 
 def reset_demo(db=None):
@@ -344,6 +551,8 @@ def reset_demo(db=None):
                     "content": record.content,
                 },
             ))
+        db.flush()
+        _seed_demo_extras(db, contract_rows, user_ids)
         db.commit()
         return {
             "status": "ok",
