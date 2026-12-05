@@ -534,7 +534,7 @@ function ContractPage({ user }: { user: User }) {
         {isClient && <Link className="btn btn-gold" to={`/duvidas?nova=1&contract_id=${contract.id}`}><MessageSquareText size={16} /> Perguntar ao escritório</Link>}
         {!isClient && <button className="btn btn-gold" onClick={() => setTab("documentos")}><UploadCloud size={16} /> Enviar documento</button>}
         {!isClient && <ContractActions key={contract.id} contract={contract} onChanged={refresh} isAdmin={user.role === "admin"} />}
-        {!isClient && <ManualDates key={contract.id} id={contract.id} changed={refresh} />}
+        {!isClient && <ManualDates key={`manual-dates:${contract.id}`} id={contract.id} changed={refresh} />}
       </div>
     </div>
     {contract.rules?.atualizacao_em_revisao && isClient && <div className="alert review-banner" role="status"><Clock3 size={20} /><div><strong>Atualização em revisão pelo escritório</strong><p>As conclusões abaixo são as últimas publicadas.</p></div></div>}
