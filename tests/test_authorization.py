@@ -17,6 +17,7 @@ from backend.app.db import Base, get_db
 from backend.app.main import create_app
 from backend.app.models import (
     AnalysisRun,
+    Clause,
     Company,
     Contract,
     Document,
@@ -100,6 +101,21 @@ def scoped_api():
             document_id=doc_b_shared.id, category="aviso_nao_renovacao",
             value_json={"dias": 30}, quote="prazo de trinta dias",
             page=1, clause_ref="Cláusula 2", quote_verified=True,
+        ),
+    ])
+    db.flush()
+    db.add_all([
+        Clause(
+            document_id=doc_a.id, page=1, clause_ref="Cláusula 3",
+            text="Aurora Alfa: aviso de renovação com prazo de 60 dias corridos.",
+        ),
+        Clause(
+            document_id=doc_b_internal.id, page=1, clause_ref="Cláusula 4",
+            text="Neurofluency: prazo confidencial de 30 dias.",
+        ),
+        Clause(
+            document_id=doc_b_shared.id, page=1, clause_ref="Cláusula 2",
+            text="Prazo público de 30 dias corridos para não renovação.",
         ),
     ])
     db.flush()
@@ -251,6 +267,54 @@ def test_admin_login_can_access_all_companies(scoped_api):
         f"/api/companies/{ids['company_a']}/contracts"
     ).json()[0]
     assert admin_row["rules"] == lawyer_row["rules"]
+
+
+def test_document_search_only_returns_company_shared_documents_for_client(scoped_api):
+    _, db, ids, client_b = scoped_api
+
+    visible = execute_tool(db, client_b, "buscar_nos_documentos", {
+        "consulta": "prazo de 30 dias",
+    })
+    internal = execute_tool(db, client_b, "buscar_nos_documentos", {
+        "consulta": "Neurofluency prazo confidencial",
+    })
+    foreign = execute_tool(db, client_b, "buscar_nos_documentos", {
+        "consulta": "Aurora Alfa aviso 60 dias",
+    })
+    accent_insensitive = execute_tool(db, client_b, "buscar_nos_documentos", {
+        "consulta": "não renovação",
+    })
+    lawyer = db.query(User).filter_by(email="advogado@example.test").first()
+    lawyer_internal = execute_tool(db, lawyer, "buscar_nos_documentos", {
+        "consulta": "Neurofluency prazo confidencial",
+    })
+
+    assert [row["evidence"]["document_id"] for row in visible["resultados"]] == [
+        ids["doc_b_shared"]
+    ]
+    assert visible["resultados"][0]["evidence"]["quote_verified"] is True
+    assert visible["resultados"][0]["evidence"]["id"] == (
+        f"{ids['doc_b_shared']}:1:Cláusula 2"
+    )
+    assert visible["resultados"][0]["situacao"] == "regra publicada"
+    assert internal["resultados"] == []
+    assert foreign["resultados"] == []
+    assert accent_insensitive["resultados"][0]["evidence"]["document_id"] == ids["doc_b_shared"]
+    assert lawyer_internal["resultados"][0]["evidence"]["document_id"] == ids["doc_b_internal"]
+
+
+def test_document_search_evidence_is_indexed_for_citation_chips():
+    evidence = {
+        "id": "7:2:Cláusula 4", "document_id": 7, "page": 2,
+        "quote": "Trecho literal do documento.",
+    }
+    index = {}
+    required_ids = set()
+
+    _citation_index({"resultados": [{"evidence": evidence}]}, index, required_ids)
+
+    assert index[evidence["id"]] == evidence
+    assert _complete_citation(index[evidence["id"]])
 
 
 def test_agent_api_uses_authenticated_company_scope(scoped_api, monkeypatch):

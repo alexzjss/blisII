@@ -4,9 +4,11 @@ import boto3
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect
 
-from backend.app.agent import _citation_from_database
+from backend.app.agent import _citation_from_database, execute_tool
 from backend.app.db import create_tables
-from backend.app.models import AgentTrace, DocumentFact, LawyerAssignment, Publication, Question, User
+from backend.app.models import (
+    AgentTrace, Clause, DocumentFact, LawyerAssignment, Publication, Question, User,
+)
 from backend.app.security import create_token
 from test_recursos import _login, recursos_env
 
@@ -163,3 +165,27 @@ def test_agent_fallback_does_not_cite_unverified_fact(recursos_env):
     fact.quote_verified = False
     db.commit()
     assert _citation_from_database(db, lawyer, evidence_id) is None
+
+
+def test_document_search_respects_recorded_tenant_scope_and_publication(recursos_env):
+    db = recursos_env["db"]
+    company_id = recursos_env["ct_aur_009"].company_id
+    source = recursos_env["doc_009_shared"]
+    draft = recursos_env["doc_009_internal"]
+    other = recursos_env["doc_hor_shared"]
+    draft.visibility = "compartilhado"
+    db.add_all([
+        Clause(document_id=doc.id, page=1, clause_ref="Cláusula de prazo", text="aviso contratual")
+        for doc in (source, draft, other)
+    ])
+    db.commit()
+    args = {"consulta": "aviso contratual"}
+    lawyer = db.query(User).filter_by(email="helena@klauz.demo").one()
+    client = db.query(User).filter_by(email="compras@aurora.demo").one()
+
+    lawyer_results = execute_tool(
+        db, lawyer, "buscar_nos_documentos", args, company_ids=[company_id]
+    )["resultados"]
+    client_results = execute_tool(db, client, "buscar_nos_documentos", args)["resultados"]
+    assert {item["evidence"]["document_id"] for item in lawyer_results} == {source.id, draft.id}
+    assert [item["evidence"]["document_id"] for item in client_results] == [source.id]
