@@ -652,7 +652,7 @@ function ChatPage({ user }: { user: User }) {
     <div className="page-intro chat-intro"><div><span className="eyebrow">Assistente jurídico</span><h1>Converse com o contexto</h1><p className="subtitle">{user.role === "cliente" ? "Pergunte sobre as conclusões publicadas e confira as fontes no documento original." : "Consulte as regras e fontes da carteira atribuída ao escritório."}</p></div><span className="badge badge-blue"><Sparkles size={13} /> IA com fontes</span></div>
     {user.role === "advogado" && contracts.data && <div className="field chat-contract"><label htmlFor="chat-contract">Contexto de contrato</label><select className="input" id="chat-contract" value={contractId || ""} onChange={(e) => setSearchParams(e.target.value ? { contract_id: e.target.value } : {})}><option value="">Toda a carteira atribuída</option>{contracts.data.map((item) => <option key={item.id} value={item.id}>{item.code} · {item.supplier}</option>)}</select></div>}
     {selected && user.role === "cliente" && <Link className="breadcrumb" to={`/contratos/${selected.id}`}><ArrowLeft size={14} /> {selected.code} · {selected.supplier}</Link>}
-    <ChatWorkspace key={contractId || "all"} user={user} contractId={contractId ? Number(contractId) : null} suggestedContract={contracts.data?.[0]?.code} />
+    <ChatWorkspace key={contractId || "all"} user={user} contractId={contractId ? Number(contractId) : null} contractCode={selected?.code} suggestedContract={selected?.code || contracts.data?.[0]?.code} />
   </div>;
 }
 
@@ -664,7 +664,7 @@ function CitedAnswer({ answer, citations, onSource }: { answer: string; citation
   })}</>;
 }
 
-function ChatWorkspace({ user, contractId, suggestedContract }: { user: User; contractId: number | null; suggestedContract?: string }) {
+function ChatWorkspace({ user, contractId, contractCode, suggestedContract }: { user: User; contractId: number | null; contractCode?: string; suggestedContract?: string }) {
   const queryClient = useQueryClient();
   const [question, setQuestion] = useState("");
   const [lastQuestion, setLastQuestion] = useState("");
@@ -680,7 +680,10 @@ function ChatWorkspace({ user, contractId, suggestedContract }: { user: User; co
     enabled: Boolean(selectedEvidence),
   });
   const ask = useMutation({
-    mutationFn: (text: string) => api<ChatResult>("/agent/ask", { method: "POST", body: JSON.stringify({ question: text, contract_id: contractId }) }),
+    mutationFn: (text: string) => api<ChatResult>("/agent/ask", { method: "POST", body: JSON.stringify({
+      question: contractCode && !text.toUpperCase().includes(contractCode.toUpperCase()) ? `Contrato selecionado: ${contractCode}. ${text}` : text,
+      contract_id: contractId,
+    }) }),
     onSuccess: (result) => {
       setMessages((previous) => [...previous, { role: "assistant", text: result.answer, result }]);
     },
@@ -715,7 +718,7 @@ function ChatWorkspace({ user, contractId, suggestedContract }: { user: User; co
             : message.result ? <CitedAnswer answer={message.text} citations={message.result.citations} onSource={setSelectedEvidence} /> : message.text}
         </div>)}
         {messages.length === 1 && <div className="chat-suggestions"><span>Experimente perguntar</span>
-          <button type="button" className="btn btn-outline" onClick={() => send(`Qual é o prazo de aviso para não renovar ${contractId ? "este contrato" : suggestedContract ? `o contrato ${suggestedContract}` : "os contratos da minha carteira"}? Cite a fonte.`)}><MessageSquareText size={15} /> Qual é o prazo de aviso para não renovar?</button>
+          <button type="button" className="btn btn-outline" disabled={Boolean(contractId && !contractCode)} onClick={() => send(`Qual é o prazo de aviso para não renovar ${suggestedContract ? `o contrato ${suggestedContract}` : "os contratos da minha carteira"}? Cite a fonte.`)}><MessageSquareText size={15} /> Qual é o prazo de aviso para não renovar?</button>
         </div>}
         {ask.isPending && <div className="message assistant"><LoaderCircle size={14} className="animate-spin" /> Consultando o contexto autorizado...</div>}
       </div>
