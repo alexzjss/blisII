@@ -336,7 +336,7 @@ function CompaniesPage({ user }: { user: User }) {
   if (companies.isLoading) return <LoadingState />;
   if (companies.error) return <ErrorState error={companies.error as Error} />;
   return <>
-    <div className="page-intro"><div><span className="eyebrow">Escritório de advocacia</span><h1>Carteira de clientes</h1><p className="subtitle">Acompanhe as regras publicadas e os achados que precisam da sua revisão.</p></div><div className="detail-actions"><ContractForm /><Link className="btn btn-outline" to="/chat"><Sparkles size={16} /> Perguntar à IA</Link></div></div>
+    <div className="page-intro"><div><span className="eyebrow">Escritório de advocacia</span><h1>Carteira de clientes</h1><p className="subtitle">Acompanhe as regras publicadas e os documentos que precisam da sua revisão.</p></div><div className="detail-actions"><ContractForm /><Link className="btn btn-outline" to="/chat"><Sparkles size={16} /> Perguntar à IA</Link></div></div>
     <div className="grid company-grid">
       {companies.data?.map((company) => <CompanyCard key={company.id} company={company} questions={openQuestions.data || []} />)}
       {!companies.data?.length && <div className="card"><EmptyState title="Nenhuma empresa atribuída" detail="As empresas vinculadas à sua carteira aparecerão aqui." /></div>}
@@ -393,8 +393,12 @@ function Portfolio({ companyId, isClient, deadlinesCard, backTo = "/clientes" }:
     return days >= 0 && days <= 90;
   }).length;
   const pending = rows.filter((row) => row.rules.atualizacao_em_revisao).length;
-  const reviews = rows.reduce((count, row) => count + Object.keys(categoryNames).filter((category) =>
-    ["aguardando_revisao", "revisao_necessaria"].includes(row.rules[category]?.status)).length, 0);
+  const reviews = new Set(rows.flatMap((row) => Object.keys(categoryNames).flatMap((category) => {
+    const rule = row.rules[category];
+    if (!["aguardando_revisao", "revisao_necessaria"].includes(rule?.status)) return [];
+    const docs = (rule.evidence || []).map((item: any) => `doc:${item.document_id}`);
+    return docs.length ? docs : [`contrato:${row.id}`];
+  }))).size;
   if (contracts.isLoading) return <LoadingState />;
   if (contracts.error) return <ErrorState error={contracts.error as Error} />;
   return <>
@@ -414,7 +418,7 @@ function Portfolio({ companyId, isClient, deadlinesCard, backTo = "/clientes" }:
     <div className={cx("grid kpi-grid", isClient && "client-kpis")}>
       <Kpi icon={<FileText size={18} />} label="Contratos na carteira" value={rows.length} note="Nesta empresa" />
       <Kpi icon={<CalendarClock size={18} />} label="Prazos nos próximos 90 dias" value={upcoming} note="Data-limite do aviso" />
-      {!isClient && <Kpi icon={<FileCheck2 size={18} />} label="Revisões pendentes" value={reviews} note="Achados que precisam do escritório" />}
+      {!isClient && <Kpi icon={<FileCheck2 size={18} />} label="Documentos em revisão" value={reviews} note="Documentos que precisam do escritório" />}
       <Kpi icon={<Clock3 size={18} />} label="Atualizações em revisão" value={pending} note="Contratos com pendências" />
     </div>
     {deadlinesCard}

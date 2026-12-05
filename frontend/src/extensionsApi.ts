@@ -31,7 +31,7 @@ export type Evaluation = {
 export type AuditEvent = { id: number; quando: string; tipo: string; usuario: string | null; contrato: string | null; resumo: string; detalhes: Record<string, unknown>; trace_id: number | null };
 export type AgentTrace = { id: number; quando: string; usuario: string; pergunta: string; modelo: string; duracao_s: number; ferramentas: { nome: string; argumentos: Record<string, unknown>; resultado: unknown }[]; resposta: string; citacoes: Citation[]; verificacao?: Verification | null };
 export type CompanyOverview = {
-  id: number; nome: string; contratos: number; revisoes_pendentes: number; duvidas_abertas: number;
+  id: number; nome: string; contratos: number; revisoes_pendentes: number; documentos_pendentes?: number; duvidas_abertas: number;
   prazos: Record<"atrasados" | "30" | "60" | "90", number>; alertas_seguranca: number;
   proximo_prazo: { contrato_id: number; codigo: string; categoria: string; data: string; dias_restantes: number } | null;
 };

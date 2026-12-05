@@ -41,7 +41,7 @@ export default function WorkspaceLibrary({ user, mode }: { user: User; mode: "re
   });
   return <div className="grid extension-page">
     <SectionIntro label={isReview ? "Controle do escritório" : "Acervo contratual"} title={isReview ? "Revisões e publicação" : "Fontes e evidências"}
-      detail={isReview ? "Confira os achados pendentes e acompanhe as conclusões publicadas." : "Confira trechos literais e abra o PDF na página da evidência."}
+      detail={isReview ? "Confira os documentos pendentes e acompanhe as conclusões publicadas." : "Confira trechos literais e abra o PDF na página da evidência."}
       action={isReview ? <Link to="/auditoria" className="btn btn-outline">Histórico de atividades <ArrowRight size={15} /></Link> : <Link to="/envio-em-lote" className="btn btn-primary"><UploadCloud size={16} /> Envio em lote</Link>} />
     <LoadNotice loading={portfolio.isLoading} error={portfolio.error} />
     {portfolio.data && <>
