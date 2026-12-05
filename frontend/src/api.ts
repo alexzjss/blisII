@@ -32,13 +32,20 @@ export async function downloadApi(path: string, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
+const calendarDate = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
 export const moneyDate = (date?: string | null) =>
-  date ? new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC" }).format(new Date(`${date.slice(0, 10)}T12:00:00Z`)) : "—";
+  date ? calendarDate.format(new Date(`${date.slice(0, 10)}T12:00:00Z`)) : "—";
+
+export const formatDatesInText = (text: string) =>
+  text.replace(/(^|[^\p{L}\p{N}_./-])(\d{4})-(\d{2})-(\d{2})(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}])/gu, "$1$4/$3/$2");
 
 export const categoryNames: Record<string, string> = {
-  renovacao: "Renovação automática",
-  aviso_nao_renovacao: "Aviso para não renovar",
+  renovacao: "Renovação",
+  aviso_nao_renovacao: "Aviso de não renovação",
   vigencia: "Vigência",
   rescisao: "Rescisão",
   limitacao_responsabilidade: "Limitação de responsabilidade",
 };
+
+const categoryKeys = new RegExp(`(^|[^\\p{L}\\p{N}_./-])(${Object.keys(categoryNames).join("|")})(?![\\p{L}\\p{N}_/-]|\\.[\\p{L}\\p{N}])`, "gu");
+export const labelCategories = (text: string) => text.replace(categoryKeys, (_, prefix, key) => prefix + categoryNames[key]);

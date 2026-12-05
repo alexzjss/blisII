@@ -12,7 +12,7 @@ import DecisionPipeline from "./DecisionPipeline";
 import ComparisonPanel from "./ComparisonPanel";
 import ContractTimeline, { StageBadge, stageLabels } from "./ContractTimeline";
 import { ClientDeadlines, ContractPdf, DeadlinesPage } from "./DeadlinePage";
-import { annotateAnswer, VerificationBadge } from "./ExtensionUi";
+import { annotateAnswer, localTime, VerificationBadge } from "./ExtensionUi";
 import { AgentTrace, ChatResult, Citation, contractStages, Evidence, extensions, extensionsMock, ExternalCitation, isMocked, OfficeQuestion, User } from "./extensionsApi";
 import AuditPage from "./AuditPage";
 import QualityPage from "./QualityPage";
@@ -63,14 +63,19 @@ function HighlightedText({ text, ranges }: { text: string; ranges: { start: numb
 
 function App() {
   const location = useLocation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [signedOut, setSignedOut] = useState(false);
   const session = useQuery<User>({
-    queryKey: ["me"], queryFn: () => api("/me"), retry: false, refetchOnWindowFocus: false,
+    queryKey: ["me"], queryFn: () => api("/me"), enabled: !signedOut, retry: false, refetchOnWindowFocus: false,
   });
   if (session.isLoading) return <LoadingState />;
-  if (!session.data) {
+  if (signedOut || !session.data) {
     return location.pathname === "/login"
-      ? <LoginPage onLogin={(user) => queryClient.setQueryData(["me"], user)} />
+      ? <LoginPage onLogin={(user) => {
+        queryClient.setQueryData(["me"], user);
+        setSignedOut(false);
+      }} />
       : <Navigate to="/login" replace />;
   }
   if (location.pathname === "/login" || location.pathname === "/") {
@@ -80,7 +85,9 @@ function App() {
     <div className="app-shell">
       <Header user={session.data} onLogout={async () => {
         await api("/auth/logout", { method: "POST" });
+        setSignedOut(true);
         queryClient.clear();
+        navigate("/login", { replace: true });
       }} />
       <main className="main-content" id="conteudo" tabIndex={-1}>
         <Routes>
@@ -109,7 +116,7 @@ function App() {
   );
 }
 
-function Header({ user, onLogout }: { user: User; onLogout: () => void }) {
+function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> }) {
   const logout = useMutation({ mutationFn: async () => onLogout() });
   const questions = useQuestions(user, user.role === "advogado");
   const open = questions.data?.filter((question) => question.status === "aberta").length || 0;
@@ -156,7 +163,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => void }) {
       <span className="workspace-top-label"><Building2 size={16} /> {client ? "Portal da empresa" : "Gestão contratual"}</span>
       <div className="workspace-tools">
         <GlobalSearch userId={user.id} />
-        <span className="workspace-date">{new Intl.DateTimeFormat("pt-BR", { dateStyle: "medium" }).format(new Date())}</span>
+        <span className="workspace-date">{new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" })}</span>
         <Link to="/prazos" className="icon-btn" aria-label="Abrir prazos" title="Prazos"><Bell size={18} /></Link>
         <button className="icon-btn" type="button" onClick={toggleTheme} aria-label="Modo escuro" aria-pressed={dark} title={dark ? "Ativar tema claro" : "Ativar tema escuro"}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>
       </div>
@@ -798,7 +805,7 @@ function HistoryPanel({ contractId, publications, isClient }: { contractId: stri
           </div>
           <small className="doc-subtitle">{publisher ? `Publicado por ${publisher}` : "Responsável pela publicação não informado"}</small>
         </div>
-        <div className="publication-label"><span className={cx("badge", item.status === "publicado" ? "badge-green" : "badge-gray")}>{item.status === "publicado" ? "Publicação atual" : "Versão substituída"}</span><small>{item.published_at ? new Date(item.published_at).toLocaleString("pt-BR") : "Data não informada"}</small></div>
+        <div className="publication-label"><span className={cx("badge", item.status === "publicado" ? "badge-green" : "badge-gray")}>{item.status === "publicado" ? "Publicação atual" : "Versão substituída"}</span><small>{item.published_at ? localTime(item.published_at) : "Data não informada"}</small></div>
       </div>;
     })}
   </section>
@@ -808,7 +815,7 @@ function HistoryPanel({ contractId, publications, isClient }: { contractId: stri
     {activity?.length === 0 && <EmptyState title="Nenhuma atividade registrada" detail="Envios e ações de revisão aparecerão aqui." />}
     {activity?.map((item) => <div className="timeline-item" key={item.id}>
       <div><div className="strong">{actions[item.action] || "Atividade registrada"}</div>{item.data?.justification && <div className="doc-subtitle">{item.data.justification}</div>}</div>
-      <span className="muted" style={{ fontSize: 11 }}>{item.created_at ? new Date(item.created_at).toLocaleString("pt-BR") : "—"}</span>
+      <span className="muted" style={{ fontSize: 11 }}>{localTime(item.created_at)}</span>
     </div>)}
   </section>}</div>;
 }

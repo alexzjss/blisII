@@ -9,3 +9,9 @@ Opções: `chat`, `prazos`, `comparacao`, `pdf`, `avaliacao`, `auditoria`, `duvi
 
 O modo simulado é identificado na interface. Login e carteira continuam usando a API real; escritas simuladas não são persistidas. A comparação, o PDF e os exemplos de regras e segurança usam o contrato de demonstração CT-AUR-001.
 Início, filtros de etapa e Negociação usam exclusivamente dados reais da carteira autorizada.
+
+### Regressão manual: sair e trocar de perfil
+
+1. Entre com **Advogada Helena**, mude o tema e abra o assistente. Envie uma pergunta ou deixe texto no campo.
+2. Clique **Sair** sem recarregar a página. A tela de login deve aparecer de imediato, sem navegação interna ou assistente. Confirme na aba Rede que `POST /api/auth/logout` expirou o cookie de sessão.
+3. Na mesma aba, entre com **Jurídico Horizonte**. Confirme que aparece o portal da Horizonte, sem dados da Aurora. Abra o assistente e a busca: ambos devem estar vazios e o tema escolhido deve continuar ativo.
