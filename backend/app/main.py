@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
+from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
 from . import agent, routes_recursos
@@ -85,6 +86,17 @@ def create_app(start_worker=True, initialize_db=True):
         if user.role == "cliente":
             if document.company_id != user.company_id or document.visibility != "compartilhado":
                 raise HTTPException(status_code=404, detail="Recurso não encontrado.")
+            if source:
+                publications = db.query(Publication).filter(
+                    Publication.contract_id == document.contract_id,
+                    Publication.status.in_(("publicado", "historico")),
+                )
+                if not any(
+                    str(evidence.get("document_id")) == str(document.id)
+                    for publication in publications
+                    for evidence in publication.evidence_json or []
+                ):
+                    raise HTTPException(status_code=404, detail="Recurso não encontrado.")
         elif document.company_id not in assigned_company_ids(db, user):
             raise HTTPException(status_code=404, detail="Recurso não encontrado.")
         return document
