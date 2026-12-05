@@ -3,10 +3,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle, ArrowLeft, ArrowRight, Building2, CalendarClock, Check, CheckCircle2,
   ChevronRight, CircleHelp, Clock3, Download, ExternalLink, FileCheck2, FileText, LoaderCircle, ScanLine,
-  Bell, BookOpen, House, LogOut, MessageSquareText, Moon, RotateCcw, Scale, Send, Settings, ShieldCheck, Sparkles, Sun, UploadCloud, X,
+  BookOpen, House, LogOut, MessageSquareText, Moon, RotateCcw, Scale, Send, Settings, ShieldCheck, Sparkles, Sun, UploadCloud, X,
 } from "lucide-react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, categoryNames, moneyDate } from "./api";
+import AdminDirectory from "./AdminDirectory";
+import Alerts from "./Alerts";
+import { ManualBadge, ManualDates, useManualDates } from "./ManualDates";
+import "./admin-dates-alerts.css";
 import { ContractActions, ContractForm, RemoveDocument } from "./ContractForm";
 import DecisionPipeline from "./DecisionPipeline";
 import ComparisonPanel from "./ComparisonPanel";
@@ -156,7 +160,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> 
       <div className="workspace-tools">
         <GlobalSearch userId={user.id} />
         <span className="workspace-date">{new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" })}</span>
-        <Link to="/prazos" className="icon-btn" aria-label="Abrir prazos" title="Prazos"><Bell size={18} /></Link>
+        <Alerts key={user.id} user={user} />
         <AccessibilityPanel />
         <button className="icon-btn" type="button" onClick={toggleTheme} aria-label="Modo escuro" aria-pressed={dark} title={dark ? "Ativar tema claro" : "Ativar tema escuro"}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>
       </div>
@@ -271,7 +275,8 @@ function AdminPage() {
     onSuccess: () => setToastVisible(true),
   });
   return <div className="page narrow-page">
-    <div className="page-intro workspace-page-banner"><div><span className="eyebrow">Configurações do ambiente</span><h1>Administração</h1><p className="subtitle">Gerencie o ambiente de demonstração e conecte uma IA externa.</p></div></div>
+    <div className="page-intro workspace-page-banner"><div><span className="eyebrow">Configurações do ambiente</span><h1>Administração</h1><p className="subtitle">Gerencie empresas, usuários, acessos e o ambiente de demonstração.</p></div></div>
+    <AdminDirectory />
     <section className="card admin-reset-card">
       <div className="admin-reset-heading"><span className="kpi-icon"><RotateCcw size={20} /></span><div><h2>Carteira inicial</h2><p className="subtitle">Somente dados sintéticos</p></div></div>
       <p>Os envios, as revisões e as publicações da sessão serão descartados. A carteira original será restaurada e os documentos iniciais serão processados novamente.</p>
@@ -462,7 +467,7 @@ function PortfolioRow({ row, isClient }: { row: ContractRow; isClient: boolean }
     <td role="cell"><Link className="contract-link" to={`/contratos/${row.id}`}>{row.supplier || "Fornecedor não informado"} <ChevronRight size={14} /><br /><span className="muted">{row.code}{row.title && ` · ${row.title}`}</span></Link>{!isClient && row.rules.alterado && <span className="changed-mark">alterado</span>}</td>
     <td role="cell" data-label="Renovação automática"><span className={renewal === null ? "muted" : "strong"}>{renewal === null ? "—" : renewal ? "Sim" : "Não"}</span></td>
     <td role="cell" data-label="Aviso para não renovar" className="strong">{noticeText(notice)}</td>
-    <td role="cell" data-label="Data-limite do aviso"><span className="strong">{row.deadline ? dateLabel(row.deadline) : "—"}</span></td>
+    <td role="cell" data-label="Data-limite do aviso"><span className="strong">{dateLabel(row.deadline)}</span>{row.deadline_origem === "manual" && <> <ManualBadge justification={row.rules.aviso_nao_renovacao?.ajuste_manual?.justificativa} /></>}</td>
     <td role="cell" data-label="Situação">{!isClient && Object.keys(categoryNames).every((category) => !row.rules[category] || row.rules[category].status === "sem_publicacao") ? <span className="badge badge-gray"><CircleHelp size={13} aria-hidden="true" /> Não analisado</span> : <StatusBadge status={status} pending={false} />}
       {row.stage && <div className="portfolio-stage"><StageBadge stage={row.stage} /></div>}{rowPending && <span className="row-review"><Clock3 size={12} /> {isClient ? "Atualização em revisão" : "Atualização pendente"}</span>}</td>
     <td role="cell" data-label="Fontes"><span className="muted">{sourceCount ? `${sourceCount} ${sourceCount === 1 ? "fonte" : "fontes"}` : "—"}</span></td>
@@ -485,16 +490,22 @@ function ContractPage({ user }: { user: User }) {
   const detail = useQuery<any>({
     queryKey: ["contract", id], queryFn: () => api(`/contracts/${id}`), refetchInterval: 2_000,
   });
+  const dates = useManualDates(Number(id), Boolean(detail.data));
   if (detail.isLoading) return <LoadingState label="Carregando contrato..." />;
   if (detail.error) return <ErrorState error={detail.error as Error} />;
   const contract = detail.data;
   const isClient = user.role === "cliente";
+  const activeDates = dates.data?.filter((row) => !row.revogado_em) || [];
+  const startOverride = activeDates.find((row) => row.campo === "inicio_vigencia" && row.valor === contract.start_date);
+  const endOverride = activeDates.find((row) => row.campo === "termino_vigencia" && row.valor === contract.end_date);
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["contract", id] });
     queryClient.invalidateQueries({ queryKey: ["contracts"] });
     queryClient.invalidateQueries({ queryKey: ["history", id] });
     queryClient.invalidateQueries({ queryKey: ["comparacao", contract.id] });
     queryClient.invalidateQueries({ queryKey: ["prazos"] });
+    queryClient.invalidateQueries({ queryKey: ["datas-manuais", contract.id] });
+    queryClient.invalidateQueries({ queryKey: ["alertas"] });
     queryClient.invalidateQueries({ queryKey: ["linha-do-tempo", contract.id] });
     queryClient.invalidateQueries({ queryKey: ["painel"] });
     queryClient.invalidateQueries({ queryKey: ["valor"] });
@@ -512,7 +523,7 @@ function ContractPage({ user }: { user: User }) {
   const findings = contract.findings?.filter((item: any) => item.run_id === latestRun) || [];
   return <>
     <div className="detail-hero">
-      <div><Link to={isClient ? "/portal" : `/clientes/${contract.company_id}`} className="breadcrumb"><ArrowLeft size={13} /> Voltar à carteira</Link><div className="detail-code">{contract.code}{contract.supplier && ` · ${contract.supplier}`}</div><h1>{contract.title || "Contrato sem título"}</h1><p className="subtitle">Vigência: {dateLabel(contract.start_date)} a {dateLabel(contract.end_date)}</p>
+      <div><Link to={isClient ? "/portal" : `/clientes/${contract.company_id}`} className="breadcrumb"><ArrowLeft size={13} /> Voltar à carteira</Link><div className="detail-code">{contract.code}{contract.supplier && ` · ${contract.supplier}`}</div><h1>{contract.title || "Contrato sem título"}</h1><p className="subtitle">Vigência: {dateLabel(contract.start_date)}{startOverride && <> <ManualBadge justification={startOverride.justificativa} /></>} a {dateLabel(contract.end_date)}{endOverride && <> <ManualBadge justification={endOverride.justificativa} /></>}</p>
         {contract.stage && <div className="portfolio-stage"><StageBadge stage={contract.stage} /></div>}</div>
       <div className="detail-actions">
         {user.role === "advogado" && <Link className="btn btn-outline" to="/como-decide" state={{ contractId: contract.id }}>Como o Klauz decide <ArrowRight size={15} /></Link>}
@@ -523,6 +534,7 @@ function ContractPage({ user }: { user: User }) {
         {isClient && <Link className="btn btn-gold" to={`/duvidas?nova=1&contract_id=${contract.id}`}><MessageSquareText size={16} /> Perguntar ao escritório</Link>}
         {!isClient && <button className="btn btn-gold" onClick={() => setTab("documentos")}><UploadCloud size={16} /> Enviar documento</button>}
         {!isClient && <ContractActions key={contract.id} contract={contract} onChanged={refresh} isAdmin={user.role === "admin"} />}
+        {!isClient && <ManualDates key={`manual-dates:${contract.id}`} id={contract.id} changed={refresh} />}
       </div>
     </div>
     {contract.rules?.atualizacao_em_revisao && isClient && <div className="alert review-banner" role="status"><Clock3 size={20} /><div><strong>Atualização em revisão pelo escritório</strong><p>As conclusões abaixo são as últimas publicadas.</p></div></div>}
@@ -571,7 +583,7 @@ function NoticeChain({ contract, finding, isClient, onReview }: { contract: any;
       <li className="chain-step chain-result"><span className="chain-index"><ShieldCheck size={16} /></span><div>
         <span>{isClient ? "Regra publicada" : gap ? "Regra em revisão" : "Regra vigente"}</span>
         <strong>{noticeText(rule?.value)}</strong>
-        <small>{contract.deadline ? `Data-limite: ${dateLabel(contract.deadline)}` : last?.clause_ref || last?.clause}</small>
+        <small>{contract.deadline ? `Data-limite: ${dateLabel(contract.deadline)}` : last?.clause_ref || last?.clause}{contract.deadline_origem === "manual" && <> <ManualBadge justification={rule?.ajuste_manual?.justificativa} /></>}</small>
       </div></li>
     </ol>}
     {gap && <div className="alert chain-gap" role="status"><AlertCircle size={15} /> {gap}</div>}
@@ -582,7 +594,8 @@ function NoticeChain({ contract, finding, isClient, onReview }: { contract: any;
 }
 
 function ContractSummary({ contract, isClient }: { contract: any; isClient: boolean }) {
-  const categories = Object.keys(categoryNames).filter((category) => !isClient || contract.rules?.[category]?.status === "publicado");
+  const manualNotice = contract.deadline_origem === "manual" ? contract.rules?.aviso_nao_renovacao?.ajuste_manual : undefined;
+  const categories = Object.keys(categoryNames).filter((category) => !isClient || contract.rules?.[category]?.status === "publicado" || (category === "aviso_nao_renovacao" && manualNotice));
   if (!categories.length) return <section className="card"><EmptyState title="Nenhuma conclusão publicada" detail="As regras ficam visíveis aqui depois da revisão do escritório." /></section>;
   return <div className="grid summary-grid">
     {categories.map((category) => {
@@ -596,7 +609,9 @@ function ContractSummary({ contract, isClient }: { contract: any; isClient: bool
         <p>{display || (current?.gap_reason ? "Revisão necessária" : "Aguardando análise")}</p>
         <LegalRuleFields category={category} value={legalRuleValue(category, value, contract.code)} />
         {current?.gap_reason && <div className="alert" style={{ marginTop: 12 }}>{current.gap_reason}</div>}
-        {current?.calculation?.resultado && <p className="muted" style={{ marginTop: 9 }}>Data-limite: <strong>{dateLabel(current.calculation.resultado)}</strong></p>}
+        {category === "aviso_nao_renovacao" && manualNotice
+          ? <p className="muted" style={{ marginTop: 9 }}>Data-limite: <strong>{dateLabel(manualNotice.valor)}</strong> <ManualBadge justification={manualNotice.justificativa} /></p>
+          : current?.calculation?.resultado && <p className="muted" style={{ marginTop: 9 }}>Data-limite: <strong>{dateLabel(current.calculation.resultado)}</strong></p>}
         {evidence.slice(0, 2).map((item: Evidence) => <EvidenceCard key={item.id} evidence={item} />)}
       </section>;
     })}
