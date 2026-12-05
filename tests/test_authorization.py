@@ -355,6 +355,63 @@ def test_document_search_only_returns_company_shared_documents_for_client(scoped
     assert accent_insensitive["resultados"][0]["evidence"]["document_id"] == ids["doc_b_shared"]
     assert lawyer_internal["resultados"][0]["evidence"]["document_id"] == ids["doc_b_internal"]
 
+    publication = db.query(Publication).filter_by(contract_id=ids["contract_b"]).one()
+    publication.status = "historico"
+    db.flush()
+    historical = execute_tool(db, client_b, "buscar_nos_documentos", {
+        "consulta": "prazo de 30 dias",
+    })
+
+    assert historical["resultados"][0]["evidence"]["document_id"] == ids["doc_b_shared"]
+    assert historical["resultados"][0]["situacao"] == "regra publicada"
+
+
+def test_client_document_search_requires_publication_for_same_contract(scoped_api):
+    _, db, ids, client_b = scoped_api
+    publication = db.query(Publication).filter_by(contract_id=ids["contract_b"]).one()
+    evidence = publication.evidence_json
+    publication.evidence_json = []
+
+    contract = db.query(Contract).filter_by(id=ids["contract_b"]).one()
+    other_contract = Contract(
+        company_id=contract.company_id,
+        supplier_id=contract.supplier_id,
+        code="CT-HOR-002",
+        title="Outro contrato Horizonte",
+    )
+    db.add(other_contract)
+    db.flush()
+    run = AnalysisRun(contract_id=other_contract.id, seq=1, status="concluido")
+    db.add(run)
+    db.flush()
+    finding = Finding(
+        contract_id=other_contract.id,
+        run_id=run.id,
+        category="aviso_nao_renovacao",
+        value_json={"dias": 30},
+        status="revisado",
+        evidence_json=evidence,
+    )
+    db.add(finding)
+    db.flush()
+    lawyer = db.query(User).filter_by(email="advogado@example.test").one()
+    db.add(Publication(
+        contract_id=other_contract.id,
+        category="aviso_nao_renovacao",
+        finding_id=finding.id,
+        value_json={"dias": 30},
+        evidence_json=evidence,
+        status="publicado",
+        published_by=lawyer.id,
+    ))
+    db.flush()
+
+    result = execute_tool(db, client_b, "buscar_nos_documentos", {
+        "consulta": "prazo de 30 dias",
+    })
+
+    assert result["resultados"] == []
+
 
 def test_document_search_evidence_is_indexed_for_citation_chips():
     evidence = {
