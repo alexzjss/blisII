@@ -132,8 +132,8 @@ def _search_documents(db, user, company_ids, query, contract_query=None):
         return {"resultados": []}
 
     contract_ids = {document.contract_id for _, _, document in matches}
-    published_document_ids = {
-        str(evidence.get("document_id"))
+    publication_sources = {
+        (publication.contract_id, str(evidence.get("document_id")), publication.status)
         for publication in db.query(Publication).filter(
             Publication.contract_id.in_(contract_ids),
             Publication.status.in_(("publicado", "historico")),
@@ -150,8 +150,10 @@ def _search_documents(db, user, company_ids, query, contract_query=None):
             or document.formal_status not in ("formalizado", "assinado")
         ):
             situation = "minuta não assinada"
-        elif str(document.id) in published_document_ids:
+        elif (document.contract_id, str(document.id), "publicado") in publication_sources:
             situation = "regra publicada"
+        elif (document.contract_id, str(document.id), "historico") in publication_sources:
+            situation = "fonte de publicação histórica"
         else:
             situation = "documento ainda não revisado"
         quote = (clause.text or "")[:600]
