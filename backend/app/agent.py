@@ -271,20 +271,17 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
         category = args["categoria"]
         if category not in CATEGORIES:
             raise HTTPException(status_code=400, detail="Categoria inválida.")
-        overrides = active_dates(db, contract.id)
-        preferred_fields = {
+        fields = {
             "vigencia": ("inicio_vigencia", "termino_vigencia"),
             "aviso_nao_renovacao": ("data_limite_aviso", "termino_vigencia"),
+            "renovacao": ("termino_vigencia",),
         }.get(category, ())
+        overrides = {row.campo: (row, author) for row, author in active_dates(db, contract.id)} if fields else {}
+        selected = [overrides[field] for field in fields if field in overrides]
         if category == "aviso_nao_renovacao":
-            selected = next((pair for pair in overrides if pair[0].campo == "data_limite_aviso"), None)
-        else:
-            selected = None
-        if selected is None:
-            selected = next((pair for pair in overrides if pair[0].campo in preferred_fields),
-                            overrides[0] if overrides else None)
-        manual_notice = category == "aviso_nao_renovacao" and selected and selected[0].campo == "data_limite_aviso"
-        adjustment = {"ajuste_manual": date_override_metadata(*selected)} if selected else {}
+            selected = selected[:1]
+        manual_notice = category == "aviso_nao_renovacao" and "data_limite_aviso" in overrides
+        adjustment = {"ajuste_manual": [date_override_metadata(*pair) for pair in selected]} if selected else {}
         publication = db.query(Publication).filter_by(
             contract_id=contract.id, category=category, status="publicado"
         ).first()

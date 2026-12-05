@@ -74,11 +74,49 @@ def test_date_override_visibility_replacement_revocation_and_agent(seeded_api):
         with factory() as db:
             user = db.query(User).filter_by(email="compras@aurora.demo").one()
             result = execute_tool(db, user, "consultar_regra", {"contrato": "CT-AUR-001", "categoria": "aviso_nao_renovacao"})
-            assert result["ajuste_manual"] == {key: second.json()[key] for key in ("campo", "valor", "justificativa", "autor", "data")}
+            assert result["ajuste_manual"] == [
+                {key: second.json()[key] for key in ("campo", "valor", "justificativa", "autor", "data")}
+            ]
             assert result["calculation"] is None
         assert lawyer.delete(f"/api/datas-manuais/{second.json()['id']}").status_code == 204
         assert _deadline(aurora, contract_id) == original
         assert f"DTSTART;VALUE=DATE:{original['data_limite'].replace('-', '')}" in aurora.get(ics_path).text
+
+
+def test_agent_includes_only_manual_dates_relevant_to_each_rule(seeded_api):
+    app, factory = seeded_api
+    contract_id, _, _ = _ids(factory)
+    path = f"/api/contracts/{contract_id}/datas-manuais"
+
+    def rules():
+        with factory() as db:
+            user = db.query(User).filter_by(email="compras@aurora.demo").one()
+            return {
+                category: execute_tool(db, user, "consultar_regra", {"contrato": "CT-AUR-001", "categoria": category})
+                for category in ("vigencia", "aviso_nao_renovacao", "renovacao", "rescisao", "limitacao_responsabilidade")
+            }
+
+    with TestClient(app) as lawyer:
+        assert login(lawyer, "helena@klauz.demo").status_code == 200
+        assert lawyer.post(path, json=_payload("2026-04-02", "inicio_vigencia")).status_code == 201
+        actual = rules()
+        assert [item["campo"] for item in actual.pop("vigencia")["ajuste_manual"]] == ["inicio_vigencia"]
+        assert all("ajuste_manual" not in rule for rule in actual.values())
+
+        assert lawyer.post(path, json=_payload()).status_code == 201
+        assert lawyer.post(path, json=_payload("2027-04-30", "termino_vigencia")).status_code == 201
+        actual = rules()
+        assert {
+            category: [item["campo"] for item in rule["ajuste_manual"]]
+            for category, rule in actual.items() if "ajuste_manual" in rule
+        } == {
+            "vigencia": ["inicio_vigencia", "termino_vigencia"],
+            "aviso_nao_renovacao": ["data_limite_aviso"],
+            "renovacao": ["termino_vigencia"],
+        }
+        notice = next(row for row in lawyer.get(path).json() if row["campo"] == "data_limite_aviso")
+        assert lawyer.delete(f"/api/datas-manuais/{notice['id']}").status_code == 204
+        assert [item["campo"] for item in rules()["aviso_nao_renovacao"]["ajuste_manual"]] == ["termino_vigencia"]
 
 
 def test_end_date_override_uses_existing_recalculation_and_reset(seeded_api):
