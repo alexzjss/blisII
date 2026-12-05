@@ -371,14 +371,14 @@ def _compact_external_results(result, tipo):
 
 def _citation_index(value, index, required_ids):
     if isinstance(value, dict):
-        if value.get("external") is True and value.get("id"):
+        if value.get("external") is True and _complete_citation(value):
             index.setdefault(value["id"], value)
         evidence = value.get("evidence")
         if isinstance(evidence, list):
             for item in evidence:
-                if isinstance(item, dict) and item.get("id"):
+                if isinstance(item, dict) and _complete_citation(item):
                     index.setdefault(item["id"], item)
-        elif isinstance(evidence, dict) and evidence.get("id"):
+        elif isinstance(evidence, dict) and _complete_citation(evidence):
             index.setdefault(evidence["id"], evidence)
         calculation = value.get("calculation")
         if isinstance(calculation, dict):
@@ -446,11 +446,17 @@ def _complete_citation(item):
         item
         and item.get("id")
         and (
-            item.get("external") is True
+            (
+                item.get("external") is True
+                and isinstance(item.get("trecho"), str)
+                and item["trecho"].strip()
+            )
             or (
-                item.get("document_id") is not None
+                item.get("quote_verified") is True
+                and item.get("document_id") is not None
                 and item.get("page") is not None
                 and isinstance(item.get("quote"), str)
+                and item["quote"].strip()
             )
         )
     )
@@ -547,11 +553,13 @@ def ask_agent(db: Session, user, question, contract_id=None):
                     if citation:
                         citation_index[evidence_id] = citation
                 citations = []
-                for evidence_id in re.findall(r"\[\[fonte:([^\]]+)\]\]", answer):
+                for evidence_id in re.findall(r"\[\[fonte:([^\]]+)\]\]", answer, re.IGNORECASE):
                     item = citation_index.get(evidence_id)
                     if _complete_citation(item) and evidence_id not in {row["id"] for row in citations}:
                         citations.append(item)
-                answer, verification = verify_answer(answer, tool_calls)
+                answer, verification = verify_answer(
+                    answer, tool_calls, source_ids={item["id"] for item in citations}
+                )
                 return _persist_trace(db, user, contract_id, question, answer, tool_calls, model_id,
                                       time.monotonic() - started, citations,
                                       company_ids=company_ids, verification=verification)
