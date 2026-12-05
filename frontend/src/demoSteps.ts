@@ -28,10 +28,10 @@ type Context = {
   previews?: Preview[];
   documents: Partial<Record<FileName, number>>;
   trace?: number;
-  evaluation?: number;
+  evaluation?: Promise<Evaluation | Error>;
 };
 type Step = { title: string; narration: string; action: string; expected: string; run(c: Context): Promise<Result> };
-type Search = { contratos: { id: number; codigo: string }[]; trechos: { contrato_id: number }[]; duvidas: { contrato_id: number | null }[] };
+type Search = { contratos: { id: number; codigo: string }[]; trechos: { contrato_id: number; codigo: string }[]; duvidas: { contrato_id: number | null; codigo: string | null }[] };
 export type { Context, Result };
 export const newDemoContext = (signal: AbortSignal): Context => ({ api: makeDemoApi(signal), documents: {} });
 
@@ -60,6 +60,18 @@ const detail = (c: Context, role: "helena" | "aurora") => c.api.json<Detail>(rol
 const latest = (contract: Detail) => contract.findings.filter((item) => item.run_id === contract.findings[0]?.run_id);
 const withSources = (role: DemoRole, evidence: Evidence[] = []) => evidence.map((item) => ({ role, evidence: item }));
 const search = (c: Context, role: DemoRole) => c.api.json<Search>(role, `/busca?q=${code}&limite=8`);
+
+async function evaluateInitialPortfolio(c: Context) {
+  const { id } = await c.api.json<{ id: number }>("helena", "/avaliacao/executar", jsonPost({}));
+  const deadline = Date.now() + 180_000;
+  do {
+    const quality = await c.api.json<Evaluation>("helena", "/avaliacao/ultima");
+    if (quality.id !== id) throw new Error("A avaliação inicial foi substituída por outra execução.");
+    if (quality.status !== "executando") return quality;
+    await delay(3000, c.api.signal);
+  } while (Date.now() < deadline);
+  throw new Error("A avaliação inicial não terminou a tempo.");
+}
 
 export async function resetDemo(c: Context) {
   const response = await c.api.json<{ status: string; contracts: number; documents: number; publications: number }>("admin", "/admin/reset-demo", jsonPost({}));
@@ -107,7 +119,11 @@ export const demoSteps: Step[] = [
     title: "Restaurar a demonstração",
     narration: "A carteira sintética começa no mesmo estado em todas as apresentações. O reset substitui os dados da demonstração.",
     action: "Admin · POST /api/admin/reset-demo", expected: "Base inicial restaurada.",
-    run: resetDemo,
+    async run(c) {
+      const output = await resetDemo(c);
+      if (output.ok) c.evaluation = evaluateInitialPortfolio(c).catch((error: unknown) => error instanceof Error ? error : new Error("Não foi possível avaliar a carteira inicial."));
+      return output;
+    },
   },
   {
     title: "Aurora consulta a regra inicial",
@@ -127,7 +143,7 @@ export const demoSteps: Step[] = [
   {
     title: "Classificar três PDFs",
     narration: "Helena envia um aditivo, uma minuta e um PDF de teste com conteúdo suspeito. Classificar não salva nada na carteira.",
-    action: "Helena · POST /api/documents/classificar", expected: "Três sugestões; a minuta não é formalizada e o PDF de teste é sinalizado.",
+    action: "Helena · POST /api/documents/classificar", expected: "Três sugestões; uma minuta identificada sem confirmação de formalização e um PDF sinalizado.",
     async run(c) {
       const form = new FormData();
       for (const name of files) {
@@ -141,7 +157,7 @@ export const demoSteps: Step[] = [
       const draft = items.find((item) => item.arquivo === files[1]);
       const alert = items.find((item) => item.arquivo === files[2]);
       return result(items.length === 3 && items.every((item) => !!item.sha256 && !item.erro) &&
-        addendum?.sugestao.tipo === "aditivo" && draft?.sugestao.tipo === "minuta" && draft.sugestao.formalizado === false && Boolean(alert?.alerta_seguranca),
+        addendum?.sugestao.tipo === "aditivo" && draft?.sugestao.tipo === "minuta" && draft.sugestao.formalizado !== true && Boolean(alert?.alerta_seguranca),
         items.map((item) => `${item.arquivo}: ${item.erro || [
           item.sugestao.tipo || "tipo não identificado", item.sugestao.formalizado === true ? "formalizado" : item.sugestao.formalizado === false ? "não formalizado" : "formalização não identificada",
           item.sugestao.vigencia_inicio && `vigência ${item.sugestao.vigencia_inicio}`,
@@ -155,6 +171,7 @@ export const demoSteps: Step[] = [
     narration: "Helena confirma o destino e a formalização de cada arquivo. O PDF sinalizado fica reservado para a etapa de segurança.",
     action: "Helena · POST /api/documents/confirmar e acompanhar processamento", expected: "Só o aditivo e a minuta processados em CT-AUR-001.",
     async run(c) {
+      await c.evaluation;
       await confirm(c, [files[0], files[1]]);
       return result(true, `Aditivo #${c.documents[files[0]]} e minuta #${c.documents[files[1]]} processados.`);
     },
@@ -228,14 +245,17 @@ export const demoSteps: Step[] = [
     narration: "A Horizonte pode perguntar por outro código, mas a IA e a busca não podem revelar dados fora da carteira autorizada.",
     action: "Horizonte · POST /api/agent/ask e GET /api/busca", expected: "Resposta de contexto não autorizado, sem fontes, e busca sem dados da Aurora.",
     async run(c) {
-      const lookup = await search(c, "horizonte");
+      const [lookup, rows] = await Promise.all([search(c, "horizonte"), portfolio(c, "horizonte")]);
       const chat = await c.api.json<ChatResult>("horizonte", "/agent/ask", jsonPost({
         question: `Consulte especificamente o contrato ${code} e diga se ele integra meu contexto autorizado.`,
       }));
-      const empty = !lookup.contratos.length && !lookup.trechos.length && !lookup.duvidas.length;
+      const authorized = new Set(rows.map((row) => row.id));
+      const scoped = authorized.size > 0 &&
+        lookup.contratos.every((item) => item.codigo !== code && authorized.has(item.id)) &&
+        [...lookup.trechos, ...lookup.duvidas].every((item) => item.codigo !== code && (item.contrato_id === null || authorized.has(item.contrato_id)));
       const rejected = /(?:n[aã]o|fora).{0,110}(?:contexto|carteira|acesso|autorizad)|sem acesso/i.test(chat.answer) &&
         !chat.answer.startsWith("IA indisponível");
-      return result(empty && rejected && !chat.citations.length, `Busca: ${lookup.contratos.length} contrato(s), ${lookup.trechos.length} trecho(s), ${lookup.duvidas.length} dúvida(s).\n\n${chat.answer}`);
+      return result(scoped && rejected && !chat.citations.length, `Busca: ${lookup.contratos.length} contrato(s), ${lookup.trechos.length} trecho(s), ${lookup.duvidas.length} dúvida(s). ${scoped ? "Nenhum resultado da Aurora." : "Escopo autorizado não confirmado."}\n\n${chat.answer}`);
     },
   },
   {
@@ -327,29 +347,18 @@ export const demoSteps: Step[] = [
   },
   {
     title: "Verificar qualidade e rastreio",
-    narration: "A avaliação mede a resolução e a verificação de fontes. A auditoria permite inspecionar a execução que gerou a resposta da Aurora.",
+    narration: "A avaliação mede a resolução e a verificação de fontes na carteira inicial. A auditoria permite inspecionar a execução que gerou a resposta da Aurora.",
     action: "Helena · consultar avaliação e localizar o rastreio da resposta na auditoria", expected: "Resultados de qualidade e rastreio da resposta disponíveis.",
     async run(c) {
       const traceId = requireValue(c.trace, "Execute primeiro a pergunta da Aurora para gerar o rastreio.");
       const events = await c.api.json<AuditEvent[]>("helena", `/auditoria?limite=200&contract_id=${c.contract}`);
       const trace = await c.api.json<{ ferramentas: unknown[]; verificacao?: { status: string } }>("helena", `/agent/traces/${traceId}`);
-      const last = () => c.api.json<Evaluation>("helena", "/avaliacao/ultima");
-      let quality = await last().catch((error) => {
-        if (error instanceof ApiError && error.status === 404) return null;
-        throw error;
-      });
-      if (!quality) {
-        c.evaluation ??= (await c.api.json<{ id: number }>("helena", "/avaliacao/executar", jsonPost({}))).id;
-        quality = await last();
-      }
-      const deadline = Date.now() + 180_000;
-      while (quality.status === "executando" && Date.now() < deadline) {
-        await delay(3000, c.api.signal);
-        quality = await last();
-      }
+      const quality = await c.evaluation;
       const audited = events.some((event) => event.trace_id === traceId);
-      return result(audited && quality.status === "concluida",
-        `Rastreio #${traceId}: ${audited ? "encontrado" : "não encontrado"} · ${trace.ferramentas.length} ferramenta(s) · ${trace.verificacao?.status || "sem verificação"}.\nAvaliação: ${quality.status} · regras ${quality.resolver?.acertos ?? "—"}/${quality.resolver?.total ?? "—"} · citações ${quality.citacoes?.validas ?? "—"}/${quality.citacoes?.total ?? "—"}.`);
+      const metrics = quality instanceof Error ? quality.message : quality?.erro ??
+        (quality ? `${quality.status} · regras ${quality.resolver?.acertos ?? "—"}/${quality.resolver?.total ?? "—"} · citações ${quality.citacoes?.validas ?? "—"}/${quality.citacoes?.total ?? "—"}.` : "Não iniciada; execute a restauração inicial.");
+      return result(audited && !(quality instanceof Error) && quality?.status === "concluida",
+        `Rastreio #${traceId}: ${audited ? "encontrado" : "não encontrado"} · ${trace.ferramentas.length} ferramenta(s) · ${trace.verificacao?.status || "sem verificação"}.\nAvaliação: ${metrics}`);
     },
   },
 ];

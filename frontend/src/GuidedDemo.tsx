@@ -159,7 +159,7 @@ export default function GuidedDemo({ standalone = false }: { standalone?: boolea
         {!finished && <dl className="guided-demo-results" aria-live="polite">
           <dt>Ação</dt><dd>{step.action}</dd>
           <dt>Esperado</dt><dd>{step.expected}</dd>
-          <dt>Observado</dt><dd className="preserve-text">{working ? "Executando na API…" : observed?.observed ?? (outcome === "skipped" ? "Etapa pulada." : "Aguardando execução.")}</dd>
+          <dt>Observado</dt><dd className="preserve-text">{working ? index === 3 ? "Aguardando a avaliação da base inicial, se ainda estiver em andamento, e processando documentos…" : "Executando na API…" : observed?.observed ?? (outcome === "skipped" ? "Etapa pulada." : "Aguardando execução.")}</dd>
         </dl>}
         {!finished && <p role="status"><span className={`badge ${observed ? observed.ok ? "badge-green" : "badge-red" : "badge-gray"}`}>{working ? "Executando" : status(outcome)}</span></p>}
         {observed?.sources && observed.sources.length > 0 && !finished && <div className="guided-demo-sources"><h3>Fontes</h3>
