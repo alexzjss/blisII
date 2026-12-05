@@ -29,6 +29,29 @@ export type Evaluation = {
 
 export type AuditEvent = { id: number; quando: string; tipo: string; usuario: string | null; contrato: string | null; resumo: string; detalhes: Record<string, unknown>; trace_id: number | null };
 export type AgentTrace = { id: number; quando: string; usuario: string; pergunta: string; modelo: string; duracao_s: number; ferramentas: { nome: string; argumentos: Record<string, unknown>; resultado: unknown }[]; resposta: string; citacoes: Citation[]; verificacao?: Verification | null };
+export type CompanyOverview = {
+  id: number; nome: string; contratos: number; revisoes_pendentes: number; duvidas_abertas: number;
+  prazos: Record<"atrasados" | "30" | "60" | "90", number>; alertas_seguranca: number;
+  proximo_prazo: { contrato_id: number; codigo: string; categoria: string; data: string; dias_restantes: number } | null;
+};
+export type PendingItem = { tipo: "revisao" | "duvida" | "alerta_seguranca" | "prazo"; contrato_id: number | null; codigo: string | null; empresa: string; resumo: string; criado_em: string | null; link: string | null };
+export type Overview = { empresas: CompanyOverview[]; pendencias: PendingItem[]; atividades: (Omit<AuditEvent, "id" | "quando"> & { id: string; quando: string | null })[] };
+export type BusinessValue = {
+  contratos_monitorados: number; documentos_analisados: number; clausulas_indexadas: number; citacoes_verificadas: number;
+  regras_publicadas: number; prazos_monitorados: number; prazos_proximos_90: number; duvidas_respondidas: number;
+  duvidas_tempo_medio_horas: number | null; respostas_ia: number; respostas_verificadas_pct: number | null;
+  tempo_medio_analise_s: number | null;
+  estimativa: { minutos_manuais_por_documento: number; horas_manuais: number; horas_klauz: number | null; horas_economizadas: number; premissa: string };
+};
+export const contractStages = ["cadastro", "negociacao", "aguardando_formalizacao", "vigente", "encerrado"] as const;
+export type ContractStage = typeof contractStages[number];
+export const negotiationKinds = ["proposta", "reuniao", "aprovacao", "registro"] as const;
+export type Negotiation = { occurred_on: string; kind: typeof negotiationKinds[number]; content: string; visibility: "interno" | "compartilhado"; document_id?: number };
+export type TimelineEvent = {
+  id: string; tipo: "negociacao" | "documento" | "publicacao" | "etapa"; data: string; titulo: string; descricao: string;
+  visibilidade: Negotiation["visibility"]; autor: string | null; formalizado: boolean; kind: string | null; documento_id: number | null;
+};
+export type ContractTimeline = { etapa: ContractStage; etapas_validas: ContractStage[]; eventos: TimelineEvent[] };
 export type OfficeQuestion = {
   id: number; contract_id: number | null; contract_code?: string | null; company?: string; autor?: string; text: string; status: "aberta" | "respondida"; criada_em?: string; answer?: string | null; answered_by_name?: string | null; answered_at?: string | null; evidence?: Evidence[]; agent_trace_id?: number | null;
 };
@@ -52,6 +75,12 @@ export function extensions(user: User) {
   const demo = demoExtensions(user);
   const useMock = <T,>(feature: MockFeature, handler: () => T) => isMocked(feature) ? handler() : undefined;
   return {
+    overview: () => api<Overview>("/painel"),
+    businessValue: () => api<BusinessValue>("/valor"),
+    timeline: (id: number) => api<ContractTimeline>(`/contracts/${id}/linha-do-tempo`),
+    setStage: (id: number, stage: ContractStage) => api(`/contracts/${id}`, { ...post({ stage }), method: "PATCH" }),
+    registerNegotiation: (id: number, entry: Negotiation) => api(`/contracts/${id}/negociacoes`, post(entry)),
+    archiveNegotiation: (id: string) => api(`/negociacoes/${encodeURIComponent(id.replace(/^neg-/, ""))}`, { method: "DELETE" }),
     ask: (question: string, contractId: number | null) => useMock("chat", () => demo.ask(question, contractId))
       ?? api<ChatResult>("/agent/ask", post({ question, contract_id: contractId })),
     deadlines: () => useMock("prazos", demo.deadlines) ?? api<Deadlines>("/prazos?horizonte=90"),

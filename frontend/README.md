@@ -8,3 +8,4 @@ Para simular apenas algumas extensões, informe uma lista separada por vírgulas
 Opções: `chat`, `prazos`, `comparacao`, `pdf`, `avaliacao`, `auditoria`, `duvidas`, `regras` e `seguranca`.
 
 O modo simulado é identificado na interface. Login e carteira continuam usando a API real; escritas simuladas não são persistidas. A comparação, o PDF e os exemplos de regras e segurança usam o contrato de demonstração CT-AUR-001.
+Início, filtros de etapa e Negociação usam exclusivamente dados reais da carteira autorizada.

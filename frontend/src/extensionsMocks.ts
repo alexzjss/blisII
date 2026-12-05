@@ -18,7 +18,7 @@ const answer = `A Lei nº 9.656/1998 trata da renovação automática de planos 
 const trace: AgentTrace = { id: 12, quando: when, usuario: helena, pergunta: "O que a legislação diz sobre renovação automática de contratos?", modelo: "Claude · Amazon Bedrock", duracao_s: 6.4, ferramentas: [{ nome: "pesquisar_legislacao", argumentos: { consulta: "renovação automática de contratos" }, resultado: { resultados: [external] } }], resposta: answer, citacoes: [external], verificacao };
 const auditEvents: AuditEvent[] = [
   { id: 5, quando: when, tipo: "pergunta_ia", usuario: helena, contrato: null, resumo: "Consultou legislação de renovação automática", detalhes: {}, trace_id: 12 },
-  { id: 4, quando: today + "T14:22:00-03:00", tipo: "publicacao", usuario: helena, contrato: code, resumo: "Publicou aviso de 30 → 60 dias corridos", detalhes: { anterior: 30, vigente: 60 }, trace_id: null },
+  { id: 4, quando: today + "T14:22:00-03:00", tipo: "publicacao", usuario: helena, contrato: code, resumo: "Publicou aviso de 30 → 60 dias corridos", detalhes: { contract_id: 1, anterior: 30, vigente: 60 }, trace_id: null },
   { id: 3, quando: today + "T14:13:00-03:00", tipo: "revisao", usuario: helena, contrato: code, resumo: "Conferiu a citação literal do aditivo", detalhes: { documento: "Aditivo nº 1" }, trace_id: null },
   { id: 2, quando: today + "T14:05:00-03:00", tipo: "processamento", usuario: null, contrato: code, resumo: "Concluiu extração e verificação literal", detalhes: { paginas: 1 }, trace_id: null },
   { id: 1, quando: today + "T14:00:00-03:00", tipo: "upload", usuario: helena, contrato: code, resumo: "Enviou o Aditivo nº 1", detalhes: {}, trace_id: null },

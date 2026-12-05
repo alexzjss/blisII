@@ -33,9 +33,11 @@ export default function QuestionsPage({ user }: { user: User }) {
       setText("");
       setParams({});
       cache.invalidateQueries({ queryKey: ["questions"] });
+      cache.invalidateQueries({ queryKey: ["painel"] });
     },
   });
-  const rows = (questions.data || []).filter((question) => client || question.status === status);
+  const requested = params.get("id");
+  const rows = (questions.data || []).filter((question) => requested ? String(question.id) === requested : client || question.status === status);
   const open = questions.data?.filter((question) => question.status === "aberta").length;
   const answered = questions.data?.filter((question) => question.status === "respondida").length;
   return <div className="grid extension-page">
@@ -51,17 +53,18 @@ export default function QuestionsPage({ user }: { user: User }) {
       </form>
     </section>}
     <LoadNotice loading={questions.isLoading} error={questions.error} />
-    {!client && <div className="tabs" aria-label="Filtrar dúvidas">
+    {requested && <Link to="/duvidas" className="breadcrumb">Ver todas as dúvidas</Link>}
+    {!client && !requested && <div className="tabs" aria-label="Filtrar dúvidas">
       <button className={`tab ${status === "aberta" ? "active" : ""}`} aria-pressed={status === "aberta"} onClick={() => setStatus("aberta")}>Abertas{open != null && ` · ${open}`}</button>
       <button className={`tab ${status === "respondida" ? "active" : ""}`} aria-pressed={status === "respondida"} onClick={() => setStatus("respondida")}>Respondidas{answered != null && ` · ${answered}`}</button>
     </div>}
-    {questions.data && (rows.length ? rows.map((question) => <QuestionCard key={question.id} question={question} user={user} />) : <p className="card panel muted">Nenhuma dúvida {client ? "enviada" : status}.</p>)}
+    {questions.data && (rows.length ? rows.map((question) => <QuestionCard key={question.id} question={question} user={user} focused={Boolean(requested)} />) : <p className="card panel muted">{requested ? "Dúvida não encontrada." : `Nenhuma dúvida ${client ? "enviada" : status}.`}</p>)}
   </div>;
 }
 
-function QuestionCard({ question, user }: { question: OfficeQuestion; user: User }) {
+function QuestionCard({ question, user, focused }: { question: OfficeQuestion; user: User; focused: boolean }) {
   const responded = question.status === "respondida";
-  return <article className="card panel">
+  return <article className="card panel library-question" aria-label={focused ? "Dúvida selecionada" : undefined}>
     <div className="extension-section-head"><div><h2>{question.text}</h2><div className="doc-subtitle">{[question.autor, question.company, question.criada_em && localTime(question.criada_em)].filter(Boolean).join(" · ")}</div>
       {question.contract_id != null && <Link className="breadcrumb" to={`/contratos/${question.contract_id}`}>{question.contract_code || "Abrir contrato"}</Link>}</div>
       <span className={`badge ${responded ? "badge-green" : "badge-amber"}`}>{responded ? "Respondida" : "Aberta"}</span></div>
@@ -91,7 +94,10 @@ function AnswerForm({ user, question }: { user: User; question: OfficeQuestion }
   const chosen = evidence.filter((item) => selected.includes(item.id));
   const respond = useMutation({
     mutationFn: () => extensions(user).answerQuestion(question.id, answer.trim(), chosen.map((item) => item.id), chosen),
-    onSuccess: () => cache.invalidateQueries({ queryKey: ["questions"] }),
+    onSuccess: () => {
+      void cache.invalidateQueries({ queryKey: ["questions"] });
+      void cache.invalidateQueries({ queryKey: ["painel"] });
+    },
   });
   if (!open) return <button className="btn btn-outline" onClick={() => setOpen(true)}><MessageSquareText size={15} /> Escrever resposta</button>;
   return <form className="question-form" onSubmit={(e) => { e.preventDefault(); respond.mutate(); }}>

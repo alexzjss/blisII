@@ -24,7 +24,7 @@ export default function AuditPage({ user, renderAnswer }: { user: User; renderAn
   const events = useQuery({ queryKey: ["auditoria", user.id, contract], queryFn: () => extensions(user).audit(contract) });
   const rows = (events.data || []).filter((event) => !kind || event.tipo === kind);
   return <div className="grid extension-page">
-    <SectionIntro label="Trilha de evidências" title="Auditoria" detail="Veja quem fez o quê, em qual contrato e quais dados a IA consultou." />
+    <SectionIntro label="Trilha de evidências" title="Histórico e auditoria" detail="Veja quem fez o quê, em qual contrato e quais dados a IA consultou." />
     <section className="card panel">
       <div className="extensions-filters">
         <label>Contrato<select className="input" value={contract} onChange={(e) => setContract(e.target.value)}><option value="">Todos os contratos</option>{contracts.data?.map((item) => <option value={item.id} key={item.id}>{item.code}</option>)}</select></label>

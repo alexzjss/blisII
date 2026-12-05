@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import { Verification } from "./extensionsApi";
 
 export function SectionIntro({ label, title, detail, action }: { label: string; title: string; detail: string; action?: ReactNode }) {
-  return <div className="page-intro"><div><span className="eyebrow">{label}</span><h1>{title}</h1><p className="subtitle">{detail}</p></div>{action}</div>;
+  return <div className="page-intro workspace-page-banner"><div><span className="eyebrow">{label}</span><h1>{title}</h1><p className="subtitle">{detail}</p></div>{action}</div>;
 }
 
 export function LoadNotice({ loading, error }: { loading?: boolean; error?: Error | null }) {
@@ -11,14 +11,15 @@ export function LoadNotice({ loading, error }: { loading?: boolean; error?: Erro
     : loading ? <div className="extension-empty" role="status">Carregando informações…</div> : null;
 }
 
-export function Overlay({ title, close, children, drawer = false }: { title: string; close: () => void; children: ReactNode; drawer?: boolean }) {
+export function Overlay({ title, close, children, drawer = false, className = "" }: { title: string; close: () => void; children: ReactNode; drawer?: boolean; className?: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const node = dialog.current;
     node?.showModal();
+    node?.querySelector<HTMLElement>("[data-dialog-focus]")?.focus();
     return () => node?.close();
   }, []);
-  return <dialog ref={dialog} className={drawer ? "extension-dialog extension-drawer" : "extension-dialog"} aria-label={title} onCancel={(e) => { e.preventDefault(); close(); }}>
+  return <dialog ref={dialog} className={`extension-dialog ${drawer ? "extension-drawer" : ""} ${className}`} aria-label={title} onCancel={(e) => { e.preventDefault(); close(); }}>
     <div className="extension-dialog-header"><h2>{title}</h2><button className="icon-btn" aria-label="Fechar" onClick={close}><X size={18} /></button></div>
     <div className="extension-dialog-body">{children}</div>
   </dialog>;
