@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { api } from "./api";
+import { ManualBadge, useManualDates } from "./ManualDates";
 
 type Contract = {
   id: number;
@@ -33,6 +34,11 @@ export function ContractForm({ companyId, contract, onChanged }: {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [initial, setInitial] = useState<Record<string, string>>({});
+  const manual = useManualDates(contract?.id ?? 0, Boolean(contract));
+  const locked = {
+    start_date: manual.data?.find((row) => row.campo === "inicio_vigencia" && !row.revogado_em),
+    end_date: manual.data?.find((row) => row.campo === "termino_vigencia" && !row.revogado_em),
+  };
   const { data: companies, isError } = useQuery<{ id: number; name: string }[]>({
     queryKey: ["companies"], queryFn: () => api("/companies"), enabled: !contract,
   });
@@ -40,6 +46,7 @@ export function ContractForm({ companyId, contract, onChanged }: {
     mutationFn: (data: FormData) => {
       if (contract) {
         const changes = Object.fromEntries(fields.flatMap(({ key }) => {
+          if (!data.has(key)) return [];
           const value = String(data.get(key) || "").trim();
           return value !== initial[key] ? [[key, value || null]] : [];
         }));
@@ -90,12 +97,16 @@ export function ContractForm({ companyId, contract, onChanged }: {
             <input className="input" name="file" type="file" accept="application/pdf,.pdf" />
           </label>
         </>}
-        {fields.map((field) => <label className="field" key={`${field.key}:${initial[field.key] || ""}`}>
-          <span>{field.label}{!contract ? " (opcional)" : ""}</span>
+        {fields.map((field) => {
+          const adjustment = field.key === "start_date" || field.key === "end_date" ? locked[field.key] : undefined;
+          return <label className="field" key={`${field.key}:${initial[field.key] || ""}`}>
+          <span>{field.label}{!contract ? " (opcional)" : ""}{adjustment && <> <ManualBadge justification={adjustment.justificativa} /></>}</span>
           <input className="input" name={field.key} type={"type" in field ? field.type : "text"}
             maxLength={"limit" in field ? field.limit : undefined} defaultValue={initial[field.key] || ""}
-            required={Boolean(contract && field.key === "code")} />
-        </label>)}
+            disabled={Boolean(adjustment)} required={Boolean(contract && field.key === "code")} />
+          {adjustment && <small>Altere esta data em Datas manuais.</small>}
+        </label>;
+        })}
         {save.error && <p className="alert error" role="alert">{save.error.message}</p>}
         <div className="finding-actions">
           <button className="btn btn-outline" type="button" onClick={() => dialog.current?.close()} disabled={save.isPending}>Cancelar</button>

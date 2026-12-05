@@ -7,8 +7,9 @@ import { BusinessValue, CompanyOverview, contractStages, extensions, PendingItem
 import ContractCalendar from "./ContractCalendar";
 import { stageLabels } from "./ContractTimeline";
 import { useDeadlines } from "./DeadlinePage";
-import { useWorkspacePortfolio } from "./PortfolioData";
+import { useWorkspacePortfolio, type ContractRow } from "./PortfolioData";
 import { useQuestions } from "./QuestionsPage";
+import { ManualBadge } from "./ManualDates";
 
 const number = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 const metric = (value: number | null, suffix = "") => value == null ? "—" : number.format(value) + suffix;
@@ -35,8 +36,9 @@ function ValueStrip({ value }: { value: BusinessValue }) {
   </section>;
 }
 
-function CompanyCard({ company }: { company: CompanyOverview }) {
+function CompanyCard({ company, contracts }: { company: CompanyOverview; contracts: ContractRow[] }) {
   const deadline = company.proximo_prazo;
+  const contract = deadline && contracts.find((row) => row.id === deadline.contrato_id && row.deadline === deadline.data);
   return <Link className="card overview-company" to={`/clientes/${company.id}`}>
     <div className="extension-section-head">
       <span className="kpi-icon"><Building2 size={17} /></span>
@@ -57,7 +59,7 @@ function CompanyCard({ company }: { company: CompanyOverview }) {
     </div>
     <div className="overview-deadline">
       <CalendarClock size={16} aria-hidden="true" />
-      <div><strong>Próximo prazo</strong><small>{deadline ? `${deadline.codigo} · ${labelCategories(deadline.categoria)} · ${moneyDate(deadline.data)} (${deadline.dias_restantes} d)` : "Nenhum prazo previsto."}</small></div>
+      <div><strong>Próximo prazo</strong><small>{deadline ? `${deadline.codigo} · ${labelCategories(deadline.categoria)} · ${moneyDate(deadline.data)} (${deadline.dias_restantes} d)` : "Nenhum prazo previsto."}{contract && contract.deadline_origem === "manual" && <> <ManualBadge justification={contract.rules.aviso_nao_renovacao?.ajuste_manual?.justificativa} /></>}</small></div>
     </div>
   </Link>;
 }
@@ -72,7 +74,7 @@ function PendingRow({ item, questionId }: { item: PendingItem; questionId?: numb
     : item.link && /^\/(?![\/\\])/.test(item.link) ? item.link : contractLink;
   return <li>
     <span className={`badge badge-${tone}`}><Icon size={14} /> {label}</span>
-    <div>{href ? <Link to={href}>{summary} <ArrowRight size={13} /></Link> : <strong>{summary}</strong>}
+    <div>{href ? <Link to={href}>{summary} <ArrowRight size={13} /></Link> : <strong>{summary}</strong>}{item.origem === "manual" && <> <ManualBadge justification={item.justificativa} /></>}
       <small>{[item.empresa, item.codigo, localTime(item.criado_em)].filter(Boolean).join(" · ")}</small>
     </div>
   </li>;
@@ -155,7 +157,7 @@ export default function OverviewPage({ user }: { user: User }) {
     {data && <>
       <section aria-labelledby="overview-companies">
         <h2 className="overview-heading" id="overview-companies">Empresas monitoradas</h2>
-        {data.empresas.length ? <div className="grid overview-companies">{data.empresas.map((company) => <CompanyCard key={company.id} company={company} />)}</div>
+        {data.empresas.length ? <div className="grid overview-companies">{data.empresas.map((company) => <CompanyCard key={company.id} company={company} contracts={rows} />)}</div>
           : <p className="card panel muted">Nenhuma empresa monitorada.</p>}
       </section>
       <div className="grid overview-work">

@@ -1,5 +1,6 @@
 import { api, ApiError } from "./api";
 import { demoExtensions } from "./extensionsMocks";
+import type { DateOrigin } from "./ManualDates";
 
 export type User = { id: number; email: string; name: string; role: "advogado" | "cliente" | "admin"; company_id: number | null };
 export type Evidence = { id: string; document_id: number; document_title: string; document_kind?: string; page: number; clause_ref?: string; clause?: string; quote: string; quote_verified: boolean };
@@ -9,7 +10,7 @@ export type ToolCall = { name: string; args: Record<string, unknown>; result: un
 export type Verification = { status: "verificada" | "parcial"; frases_total: number; frases_sem_fonte: { texto: string; motivo: string }[] };
 export type ChatResult = { answer: string; citations: Citation[]; trace: ToolCall[]; suggest_question?: boolean; sugerir_encaminhamento?: boolean; verificacao?: Verification; trace_id?: number; agent_trace_id?: number };
 
-export type Deadline = { contract_id: number; code: string; title: string; supplier: string; company: string; data_limite: string; dias_restantes: number; faixa: "30" | "60" | "90" | "vencido"; aviso: { dias: number; unidade: string }; status: "publicado" | "atualizacao_em_revisao"; evidence_ids: string[] };
+export type Deadline = DateOrigin & { contract_id: number; code: string; title: string; supplier: string; company: string; data_limite: string; dias_restantes: number; faixa: "30" | "60" | "90" | "vencido"; aviso: { dias: number; unidade: string }; status: "publicado" | "atualizacao_em_revisao"; evidence_ids: string[] };
 export type Deadlines = { hoje: string; itens: Deadline[]; sem_data: { contract_id: number; code: string; motivo: string }[] };
 export type AlertEmail = { para: string; assunto: string; corpo: string; contract_code: string };
 
@@ -34,7 +35,7 @@ export type CompanyOverview = {
   prazos: Record<"atrasados" | "30" | "60" | "90", number>; alertas_seguranca: number;
   proximo_prazo: { contrato_id: number; codigo: string; categoria: string; data: string; dias_restantes: number } | null;
 };
-export type PendingItem = { tipo: "revisao" | "duvida" | "alerta_seguranca" | "prazo"; contrato_id: number | null; codigo: string | null; empresa: string; resumo: string; criado_em: string | null; link: string | null };
+export type PendingItem = DateOrigin & { tipo: "revisao" | "duvida" | "alerta_seguranca" | "prazo"; contrato_id: number | null; codigo: string | null; empresa: string; resumo: string; criado_em: string | null; link: string | null };
 export type Overview = { empresas: CompanyOverview[]; pendencias: PendingItem[]; atividades: (Omit<AuditEvent, "id" | "quando"> & { id: string; quando: string | null })[] };
 export type BusinessValue = {
   contratos_monitorados: number; documentos_analisados: number; clausulas_indexadas: number; citacoes_verificadas: number;
