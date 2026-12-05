@@ -571,6 +571,61 @@ def _stable_json(value) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
 
 
+def _published_rows(db: Session):
+    return db.query(Publication).filter(Publication.status.in_(("publicado", "historico")))
+
+
+def _published_comparison(db: Session, contract: Contract, documents: list[Document]) -> dict:
+    shared = {str(doc.id): doc for doc in documents if doc.visibility == "compartilhado"}
+    publications = _published_rows(db).filter_by(contract_id=contract.id).order_by(
+        Publication.published_at, Publication.id
+    ).all()
+    current = {row.category: row for row in publications if row.status == "publicado"}
+    cited_ids = set()
+    applied_ids = set()
+    categories = []
+    for category in CATEGORIES:
+        latest = current.get(category)
+        if latest is None:
+            continue
+        versions = []
+        for publication in publications:
+            if publication.category != category:
+                continue
+            evidence = publication.evidence_json or []
+            visible = [item for item in evidence if str(item.get("document_id")) in shared]
+            cited_ids.update(str(item["document_id"]) for item in visible)
+            applied = publication.id == latest.id
+            if applied:
+                applied_ids.update(str(item["document_id"]) for item in visible)
+            if not evidence or str(evidence[0].get("document_id")) not in shared:
+                continue
+            versions.append({
+                "document_id": shared[str(evidence[0]["document_id"])].id,
+                "valor": publication.value_json,
+                "evidence": _normalize_evidence(evidence[0]),
+                "aplicada": applied,
+                "motivo": None if applied else "Publicação anterior",
+            })
+        categories.append({
+            "categoria": category,
+            "alterada": len({_stable_json(row["valor"]) for row in versions}) > 1,
+            "versoes": versions,
+        })
+    return {
+        "documentos": [{
+            "document_id": doc.id,
+            "title": doc.title,
+            "kind": doc.kind,
+            "formal_status": doc.formal_status,
+            "effective_date": doc.effective_date.isoformat() if doc.effective_date else None,
+            "aplicado": key in applied_ids,
+            "motivo": None if key in applied_ids else "Publicação anterior",
+        } for key, doc in shared.items() if key in cited_ids],
+        "categorias": categories,
+    }
+
+
 @router.get("/api/contracts/{contract_id}/comparacao")
 def contract_comparacao(
     contract_id: int,
@@ -580,19 +635,15 @@ def contract_comparacao(
     contract = _get_contract(db, user, contract_id)
     all_docs = (
         db.query(Document)
-        .filter_by(contract_id=contract.id, archived_at=None)
+        .filter_by(contract_id=contract.id, company_id=contract.company_id, archived_at=None)
         .order_by(Document.effective_date.asc().nullslast(), Document.id.asc())
         .all()
     )
 
-    pubs = _current_publications(db, contract.id)
     if user.role == "cliente":
-        docs = [d for d in all_docs if d.visibility == "compartilhado"]
-        allowed_categories = [c for c in CATEGORIES if c in pubs]
-    else:
-        docs = all_docs
-        allowed_categories = list(CATEGORIES)
+        return _published_comparison(db, contract, all_docs)
 
+    docs = all_docs
     doc_ids = [d.id for d in docs]
     facts = (
         db.query(DocumentFact).filter(DocumentFact.document_id.in_(doc_ids)).all()
@@ -632,7 +683,7 @@ def contract_comparacao(
         facts_by_doc_cat.setdefault((fact.document_id, fact.category), []).append(fact)
 
     categorias_out = []
-    for category in allowed_categories:
+    for category in CATEGORIES:
         rule = resolved[category]
         # rule.evidence is ordered newest (winning) first by resolver.py
         applied_doc_ids = list(dict.fromkeys(e["document_id"] for e in reversed(rule.evidence)))
@@ -813,19 +864,7 @@ def list_auditoria(
     for trace in traces:
         if contract_id is not None and trace.contract_id != contract_id:
             continue
-        trace_company_id = trace.company_id
-        if trace_company_id is None and trace.contract_id in contract_by_id:
-            trace_company_id = contract_by_id[trace.contract_id].company_id
-        if trace_company_id is None:
-            author = users.get(trace.user_id)
-            trace_company_id = author.company_id if author else None
-
-        in_scope = (
-            user.role == "admin"
-            or trace.user_id == user.id
-            or (trace_company_id is not None and trace_company_id in company_ids)
-        )
-        if not in_scope:
+        if not _trace_visible_to(db, user, trace, company_ids=company_ids):
             continue
 
         author = users.get(trace.user_id)
@@ -888,22 +927,26 @@ def _extract_trace_citations(trace: AgentTrace) -> list[dict]:
     return citations
 
 
-def _trace_visible_to(db: Session, user: User, trace: AgentTrace) -> bool:
+def _trace_visible_to(db: Session, user: User, trace: AgentTrace, *, company_ids=None) -> bool:
     if user.role == "admin":
         return True
-    if user.role == "cliente":
-        return trace.user_id == user.id
-    if trace.user_id == user.id:
-        return True
-    company_ids = set(assigned_company_ids(db, user))
-    trace_company_id = trace.company_id
-    if trace_company_id is None and trace.contract_id is not None:
-        contract = db.query(Contract).filter_by(id=trace.contract_id).first()
-        trace_company_id = contract.company_id if contract else None
-    if trace_company_id is None:
+    if user.role == "cliente" and (
+        trace.user_id != user.id or trace.company_id != user.company_id or user.company_id is None
+    ):
+        return False
+    if company_ids is None:
+        company_ids = set(assigned_company_ids(db, user))
+    scope = trace.scope_company_ids_json
+    if scope is None:
+        if trace.company_id is None:
+            return False
         author = db.query(User).filter_by(id=trace.user_id).first()
-        trace_company_id = author.company_id if author else None
-    return trace_company_id is not None and trace_company_id in company_ids
+        if not author or author.role != "cliente":
+            return False
+        scope = [trace.company_id]
+    if not scope:
+        return trace.user_id == user.id
+    return set(scope).issubset(company_ids)
 
 
 @router.get("/api/agent/traces/{trace_id}")
@@ -974,6 +1017,23 @@ def list_questions(
         if user_ids
         else {}
     )
+    visible_by_contract = {}
+
+    def question_evidence(question):
+        evidence = question.evidence_json or []
+        if question.contract_id is not None and question.contract_id not in contract_map:
+            return []
+        if user.role != "cliente":
+            archived = archived_document_ids(db, question.contract_id)
+            return [_normalize_evidence(item) for item in exclude_archived_sources(evidence, archived)]
+        if not evidence:
+            return []
+        if question.contract_id not in visible_by_contract:
+            visible_by_contract[question.contract_id] = _client_visible_evidence_index(
+                db, question.company_id, question.contract_id
+            )
+        visible = visible_by_contract[question.contract_id]
+        return [visible[str(item["id"])] for item in evidence if str(item.get("id")) in visible]
 
     return [
         {
@@ -988,9 +1048,7 @@ def list_questions(
             "answer": q.answer,
             "answered_by_name": user_map.get(q.answered_by) if q.answered_by else None,
             "answered_at": q.answered_at.isoformat() if q.answered_at else None,
-            "evidence": [_normalize_evidence(e) for e in exclude_archived_sources(
-                q.evidence_json, archived_document_ids(db, q.contract_id)
-            )] if q.contract_id in contract_map or q.contract_id is None else [],
+            "evidence": question_evidence(q),
             "agent_trace_id": q.agent_trace_id,
             "from_chat": q.from_chat,
         }
@@ -1043,42 +1101,22 @@ def create_question(
 
 
 def _client_visible_evidence_index(db: Session, company_id: int, contract_id: int | None) -> dict[str, dict]:
-    doc_query = db.query(Document).filter_by(company_id=company_id, visibility="compartilhado", archived_at=None).join(
-        Contract
-    ).filter(Contract.archived_at.is_(None))
+    doc_query = db.query(Document.id, Document.contract_id).filter_by(
+        company_id=company_id, visibility="compartilhado", archived_at=None
+    )
+    pub_query = _published_rows(db).join(Contract).filter(
+        Contract.company_id == company_id, Contract.archived_at.is_(None)
+    )
     if contract_id is not None:
-        doc_query = doc_query.filter(Document.contract_id == contract_id)
-    shared_docs = doc_query.all()
-    shared_doc_map = {d.id: d for d in shared_docs}
-    shared_doc_ids = set(shared_doc_map.keys())
+        doc_query = doc_query.filter_by(contract_id=contract_id)
+        pub_query = pub_query.filter(Publication.contract_id == contract_id)
+    shared_doc_contracts = {str(row.id): row.contract_id for row in doc_query}
 
     index: dict[str, dict] = {}
-
-    if shared_doc_ids:
-        facts = db.query(DocumentFact).filter(DocumentFact.document_id.in_(shared_doc_ids)).all()
-        for fact in facts:
-            doc = shared_doc_map[fact.document_id]
-            ev = _normalize_evidence(resolver_evidence(doc, fact))
-            index[str(ev["id"])] = ev
-
-    pub_query = db.query(Publication)
-    if contract_id is not None:
-        pub_query = pub_query.filter_by(contract_id=contract_id)
-    else:
-        company_contract_ids = [
-            row.id for row in db.query(Contract.id).filter_by(company_id=company_id, archived_at=None).all()
-        ]
-        if not company_contract_ids:
-            return index
-        pub_query = pub_query.filter(Publication.contract_id.in_(company_contract_ids))
-
-    for pub in pub_query.all():
+    for pub in pub_query.order_by(Publication.published_at.desc(), Publication.id.desc()):
         for ev in pub.evidence_json or []:
-            doc_id = ev.get("document_id")
-            if doc_id is not None and str(doc_id).isdigit() and int(doc_id) in shared_doc_ids:
-                eid = str(ev.get("id", ""))
-                if eid:
-                    index[eid] = _normalize_evidence(ev)
+            if ev.get("id") and shared_doc_contracts.get(str(ev.get("document_id"))) == pub.contract_id:
+                index.setdefault(str(ev["id"]), _normalize_evidence(ev))
 
     return index
 

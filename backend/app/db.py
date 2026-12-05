@@ -83,3 +83,7 @@ def create_tables(target_engine=None):
             connection.execute(text(
                 f"ALTER TABLE questions ADD COLUMN created_at {ts_type}"
             ))
+    trace_columns = {column["name"] for column in inspect(target_engine).get_columns("agent_traces")}
+    if "scope_company_ids_json" not in trace_columns:
+        with target_engine.begin() as connection:
+            connection.execute(text("ALTER TABLE agent_traces ADD COLUMN scope_company_ids_json JSON"))

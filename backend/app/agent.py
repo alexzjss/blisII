@@ -35,8 +35,7 @@ TOOL_SPECS = [
 ]
 
 
-def _contract(db, user, query):
-    company_ids = assigned_company_ids(db, user)
+def _contract(db, company_ids, query):
     contract = (
         db.query(Contract).outerjoin(Supplier).filter(Contract.archived_at.is_(None),
             Contract.company_id.in_(company_ids),
@@ -48,8 +47,9 @@ def _contract(db, user, query):
     return contract
 
 
-def execute_tool(db: Session, user, name, args):
-    company_ids = assigned_company_ids(db, user)
+def execute_tool(db: Session, user, name, args, *, company_ids=None):
+    if company_ids is None:
+        company_ids = assigned_company_ids(db, user)
     client = user.role == "cliente"
     if name == "pesquisar_legislacao":
         tipo = args.get("tipo", "legislacao")
@@ -103,7 +103,7 @@ def execute_tool(db: Session, user, name, args):
                          "title": contract.title, "categorias": values})
         return rows
     if name == "consultar_regra":
-        contract = _contract(db, user, args["contrato"])
+        contract = _contract(db, company_ids, args["contrato"])
         category = args["categoria"]
         if category not in CATEGORIES:
             raise HTTPException(status_code=400, detail="Categoria inválida.")
@@ -148,7 +148,7 @@ def execute_tool(db: Session, user, name, args):
             result["aviso"] = "Há atualização em revisão pelo escritório; a regra publicada pode não estar atual."
         return result
     if name == "consultar_historico":
-        contract = _contract(db, user, args["contrato"])
+        contract = _contract(db, company_ids, args["contrato"])
         result = db.query(Publication).filter_by(contract_id=contract.id).order_by(
             Publication.published_at.desc()
         ).all()
@@ -264,14 +264,20 @@ def _citation_index(value, index, required_ids):
             _citation_index(child, index, required_ids)
 
 
-def _citation_from_database(db, user, evidence_id):
+def _citation_from_database(db, user, evidence_id, *, company_ids=None):
     try:
         document_id, page, clause_ref = evidence_id.split(":", 2)
         document_id = int(document_id)
         page = int(page)
     except (AttributeError, TypeError, ValueError):
         return None
-    document = db.query(Document).join(Contract).filter(Document.id == document_id, Document.archived_at.is_(None), Contract.archived_at.is_(None)).first()
+    if company_ids is None:
+        company_ids = assigned_company_ids(db, user)
+    document = db.query(Document).join(Contract).filter(
+        Document.id == document_id, Document.archived_at.is_(None),
+        Contract.archived_at.is_(None), Document.company_id == Contract.company_id,
+        Contract.company_id.in_(company_ids),
+    ).first()
     if not document:
         return None
     if user.role == "cliente":
@@ -285,12 +291,11 @@ def _citation_from_database(db, user, evidence_id):
         }
         if str(document.id) not in cited_ids:
             return None
-    elif document.company_id not in assigned_company_ids(db, user):
-        return None
     fact = db.query(DocumentFact).filter_by(
         document_id=document.id,
         page=page,
         clause_ref=clause_ref,
+        quote_verified=True,
     ).first()
     if not fact:
         return None
@@ -326,17 +331,21 @@ def ask_agent(db: Session, user, question, contract_id=None):
     tool_calls = []
     tools_called = []
     fallback = {"answer": FALLBACK, "citations": [], "trace": [], "suggest_question": True}
+    company_ids = sorted(set(assigned_company_ids(db, user)))
+    if contract_id is not None:
+        selected = db.query(Contract).filter(
+            Contract.id == contract_id, Contract.company_id.in_(company_ids),
+            Contract.archived_at.is_(None),
+        ).first()
+        if not selected:
+            raise HTTPException(status_code=404, detail="Contrato não encontrado.")
+        company_ids = [selected.company_id]
     try:
         prompt_name = "agent_cliente.md" if user.role == "cliente" else "agent_advogado.md"
         prompt_path = os.path.join(os.path.dirname(__file__), "prompts", prompt_name)
         with open(prompt_path, encoding="utf-8") as prompt_file:
             system = prompt_file.read()
-        company_id = user.company_id
-        if company_id is None and contract_id is not None:
-            selected_contract = db.query(Contract).filter_by(id=contract_id, archived_at=None).first()
-            company_id = selected_contract.company_id if selected_contract else None
-        if company_id is None:
-            company_id = next(iter(assigned_company_ids(db, user)), None)
+        company_id = next(iter(company_ids), None)
         company = db.query(Company).filter_by(id=company_id).first() if company_id else None
         system = system.replace("{empresa}", company.name if company else "carteira autorizada")
         system = system.replace("{usuario}", user.name)
@@ -369,7 +378,7 @@ def ask_agent(db: Session, user, question, contract_id=None):
                 tools_called.append(use.get("name"))
                 args = use.get("input", {})
                 try:
-                    result = execute_tool(db, user, use["name"], args)
+                    result = execute_tool(db, user, use["name"], args, company_ids=company_ids)
                 except HTTPException as exc:
                     if exc.status_code != 404:
                         raise
@@ -387,7 +396,7 @@ def ask_agent(db: Session, user, question, contract_id=None):
                 for call in tool_calls:
                     _citation_index(call.get("result"), citation_index, required_ids)
                 for evidence_id in required_ids.difference(citation_index):
-                    citation = _citation_from_database(db, user, evidence_id)
+                    citation = _citation_from_database(db, user, evidence_id, company_ids=company_ids)
                     if citation:
                         citation_index[evidence_id] = citation
                 citations = []
@@ -396,7 +405,7 @@ def ask_agent(db: Session, user, question, contract_id=None):
                     if _complete_citation(item) and evidence_id not in {row["id"] for row in citations}:
                         citations.append(item)
                 return _persist_trace(db, user, contract_id, question, answer, tool_calls, model_id,
-                                      time.monotonic() - started, citations)
+                                      time.monotonic() - started, citations, company_ids)
             messages.append({"role": "user", "content": tool_results})
         raise RuntimeError("Limite de chamadas de ferramenta atingido.")
     except Exception:
@@ -406,13 +415,15 @@ def ask_agent(db: Session, user, question, contract_id=None):
         )
         db.rollback()
         return _persist_trace(db, user, contract_id, question, FALLBACK, tool_calls, None,
-                              time.monotonic() - started, [], suggest=True)
+                              time.monotonic() - started, [], company_ids, suggest=True)
 
 
-def _persist_trace(db, user, contract_id, question, answer, tool_calls, model_id, duration, citations, suggest=False):
+def _persist_trace(db, user, contract_id, question, answer, tool_calls, model_id, duration, citations,
+                   company_ids, suggest=False):
     db.add(AgentTrace(
         user_id=user.id,
         company_id=user.company_id if user.role == "cliente" else None,
+        scope_company_ids_json=company_ids,
         contract_id=contract_id,
         question=question,
         tool_calls_json=tool_calls,
