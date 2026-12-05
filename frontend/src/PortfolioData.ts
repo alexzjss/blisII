@@ -1,0 +1,23 @@
+import { useQuery } from "@tanstack/react-query";
+import { api } from "./api";
+import type { ContractStage, Evidence, User } from "./extensionsApi";
+
+export type Rule = { value: any; status: string; evidence_count: number; evidence: Evidence[]; gap_reason?: string | null; calculation?: any };
+export type ContractRow = {
+  id: number; company_id: number; code: string; supplier: string; title: string | null; end_date: string | null;
+  deadline?: string | null; stage?: ContractStage | null;
+  rules: Record<string, Rule> & { atualizacao_em_revisao: boolean; alterado: boolean };
+};
+export type PortfolioCompany = { id: number; name: string };
+
+export const reviewStatuses = ["aguardando_revisao", "revisao_necessaria"];
+export function useWorkspacePortfolio(user: User) {
+  return useQuery({
+    queryKey: ["contracts", "workspace", user.id],
+    queryFn: async () => {
+      const companies = await api<PortfolioCompany[]>("/companies");
+      const lists = await Promise.all(companies.map(({ id }) => api<ContractRow[]>(`/companies/${id}/contracts`)));
+      return { companies, rows: lists.flat() };
+    },
+  });
+}

@@ -4,6 +4,8 @@ import { Link } from "react-router-dom";
 import { moneyDate } from "./api";
 import { Deadline, extensions, User } from "./extensionsApi";
 import { LoadNotice, Overlay, SectionIntro } from "./ExtensionUi";
+import ContractCalendar from "./ContractCalendar";
+import { useWorkspacePortfolio } from "./PortfolioData";
 
 const bands = [
   { id: "vencido", label: "Vencidos", tone: "red" },
@@ -35,6 +37,7 @@ export function ClientDeadlines({ user }: { user: User }) {
 
 export function DeadlinesPage({ user }: { user: User }) {
   const client = user.role === "cliente";
+  const portfolio = useWorkspacePortfolio(user);
   const deadlines = useDeadlines(user);
   const simulation = useMutation({ mutationFn: extensions(user).simulateAlerts });
   const items = deadlines.data?.itens.filter((item) => !client || item.status === "publicado") || [];
@@ -44,6 +47,7 @@ export function DeadlinesPage({ user }: { user: User }) {
       action={!client && <button className="btn btn-gold" onClick={() => simulation.mutate()} disabled={simulation.isPending}><Mail size={17} /> {simulation.isPending ? "Simulando…" : "Simular alertas"}</button>} />
     <LoadNotice loading={deadlines.isLoading} error={deadlines.error || simulation.error} />
     {deadlines.data && <>
+      <ContractCalendar today={deadlines.data.hoje} deadlines={items} contracts={portfolio.data?.rows || []} />
       <div className="deadline-bands">{bands.map(({ id, label, tone }) => {
         const rows = items.filter((item) => item.faixa === id).sort((a, b) => a.dias_restantes - b.dias_restantes);
         return <section className={`card panel deadline-band deadline-${tone}`} key={id}>
