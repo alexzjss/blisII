@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -187,6 +187,9 @@ def test_seed_dashboard_value_stages_negotiations_and_timeline(demo):
         horizon_doc = db.query(Document).join(Contract).filter(
             Contract.code == "CT-HOR-001", Document.archived_at.is_(None)
         ).first()
+        analysis_run_id = db.query(AnalysisRun.id).filter_by(
+            contract_id=alfa.id, status="concluido"
+        ).first()[0]
         assert db.query(NegotiationRecord).filter_by(contract_id=alfa.id).count() == 3
         alfa_id, alfa_doc_id = alfa.id, alfa_doc.id
         zeta_id, teta_id, horizon_doc_id = zeta.id, teta.id, horizon_doc.id
@@ -198,11 +201,30 @@ def test_seed_dashboard_value_stages_negotiations_and_timeline(demo):
     assert metrics["contratos_monitorados"] == 11
     assert metrics["documentos_analisados"] == 14
     assert metrics["citacoes_verificadas"] > 0
+    assert metrics["tempo_medio_analise_s"] is None
+    assert metrics["estimativa"]["horas_klauz"] is None
+    assert metrics["estimativa"]["horas_economizadas"] == metrics["estimativa"]["horas_manuais"]
+    assert metrics["estimativa"]["premissa"].endswith(" Tempo do Klauz ainda não medido nesta carteira.")
+    with factory() as db:
+        run = db.get(AnalysisRun, analysis_run_id)
+        run.started_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        run.finished_at = run.started_at + timedelta(seconds=60)
+        db.commit()
+    measured_metrics = api.get("/api/valor", headers=auth(lawyer)).json()
+    assert measured_metrics["tempo_medio_analise_s"] == 60.0
+    assert measured_metrics["estimativa"]["horas_klauz"] > 0
     client_metrics = api.get("/api/valor", headers=auth(aurora_client)).json()
     assert client_metrics["contratos_monitorados"] < metrics["contratos_monitorados"]
     timeline = api.get(f"/api/contracts/{alfa_id}/linha-do-tempo", headers=auth(lawyer)).json()
     dates = [event["data"] for event in timeline["eventos"]]
     assert dates == sorted(dates)
+    labels = {
+        event["kind"]: event["titulo"]
+        for event in timeline["eventos"] if event["tipo"] == "negociacao"
+    }
+    assert labels == {
+        "proposta": "Proposta", "reuniao": "Reunião", "aprovacao": "Aprovação",
+    }
     client_timeline = api.get(f"/api/contracts/{alfa_id}/linha-do-tempo", headers=auth(aurora_client)).json()
     client_records = [event for event in client_timeline["eventos"] if event["tipo"] == "negociacao"]
     assert len(client_records) == 2
@@ -218,6 +240,11 @@ def test_seed_dashboard_value_stages_negotiations_and_timeline(demo):
         "visibility": "interno", "document_id": alfa_doc_id,
     })
     assert created.status_code == 201, created.text
+    created_timeline = api.get(
+        f"/api/contracts/{alfa_id}/linha-do-tempo", headers=auth(lawyer)
+    ).json()
+    assert next(event for event in created_timeline["eventos"]
+                if event["id"] == f"neg-{created.json()['id']}")["titulo"] == "Registro"
     assert api.delete(f"/api/negociacoes/{created.json()['id']}", headers=auth(lawyer)).status_code == 204
     with factory() as db:
         assert db.get(NegotiationRecord, created.json()["id"]).archived_at is not None

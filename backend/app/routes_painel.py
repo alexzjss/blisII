@@ -244,12 +244,22 @@ def valor(db: Session = Depends(get_db), user: User = Depends(get_current_user))
         AnalysisRun.contract_id.in_(contract_ids), AnalysisRun.status == "concluido",
         AnalysisRun.started_at.is_not(None), AnalysisRun.finished_at.is_not(None),
     ).all() if contract_ids else []
-    durations = [(r.finished_at - r.started_at).total_seconds() for r in runs]
+    durations = [
+        elapsed for r in runs
+        if (elapsed := (r.finished_at - r.started_at).total_seconds()) > 0.05
+    ]
     avg_seconds = sum(durations) / len(durations) if durations else None
     prazo_items = _compute_prazos(db, user, 365000)["itens"]
     minutes = float(os.getenv("KLAUZ_MINUTOS_REVISAO_MANUAL", "30"))
     hours_manual = len(documents) * minutes / 60
-    hours_klauz = len(documents) * (avg_seconds or 0) / 3600
+    hours_klauz = len(documents) * avg_seconds / 3600 if avg_seconds is not None else None
+    hours_saved = max(0, hours_manual - hours_klauz) if hours_klauz is not None else hours_manual
+    premise = (
+        f"Estimativa: {minutes:g} min de revisão manual por documento (parâmetro ajustável), "
+        "comparada ao tempo medido de análise do Klauz."
+    )
+    if avg_seconds is None:
+        premise += " Tempo do Klauz ainda não medido nesta carteira."
     return {
         "contratos_monitorados": len(contracts), "documentos_analisados": len(documents),
         "clausulas_indexadas": clauses, "citacoes_verificadas": verified_citations,
@@ -263,12 +273,9 @@ def valor(db: Session = Depends(get_db), user: User = Depends(get_current_user))
         "estimativa": {
             "minutos_manuais_por_documento": minutes,
             "horas_manuais": round(hours_manual, 1),
-            "horas_klauz": round(hours_klauz, 1),
-            "horas_economizadas": round(max(0, hours_manual - hours_klauz), 1),
-            "premissa": (
-                f"Estimativa: {minutes:g} min de revisão manual por documento (parâmetro ajustável), "
-                "comparada ao tempo medido de análise do Klauz."
-            ),
+            "horas_klauz": round(hours_klauz, 1) if hours_klauz is not None else None,
+            "horas_economizadas": round(hours_saved, 1),
+            "premissa": premise,
         },
     }
 
@@ -356,7 +363,10 @@ def contract_timeline(
             document_id = None
         eventos.append((_sort_date(record.occurred_on), {
             "id": f"neg-{record.id}", "tipo": "negociacao",
-            "data": record.occurred_on.isoformat(), "titulo": record.kind.title(),
+            "data": record.occurred_on.isoformat(), "titulo": {
+                "proposta": "Proposta", "reuniao": "Reunião",
+                "aprovacao": "Aprovação", "registro": "Registro",
+            }[record.kind],
             "descricao": record.content, "visibilidade": record.visibility,
             "autor": author.name if author else None, "formalizado": False,
             "kind": record.kind, "documento_id": document_id,
