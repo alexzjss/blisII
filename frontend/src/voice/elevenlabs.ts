@@ -108,6 +108,7 @@ function speakableTables(text: string) {
     return { original, content: original.slice(prefix.length), depth: prefix.replace(/[^>]/g, "").length };
   });
   const separator = /^\s*\|?\s*:?-+:?(?:\s*\|\s*:?-+:?)*\s*\|?\s*$/;
+  const blockStart = /^ {0,3}(?:#{1,6}(?:\s|$)|(?:[-+*]|\d{1,9}[.)])[ \t]|`{3,}|~{3,}|(?:[-*_][ \t]*){3,}$)/;
   const row = (line: string) => line.trim().replace(/^\||\|$/g, "")
     .split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|")).filter(Boolean).join("; ");
   const result: string[] = [];
@@ -120,8 +121,11 @@ function speakableTables(text: string) {
     }
     const rows = [row(content)];
     index++;
-    while (lines[index + 1]?.depth === depth && lines[index + 1].content.includes("|")) {
-      rows.push(row(lines[++index].content));
+    while (index + 1 < lines.length) {
+      const next = lines[index + 1];
+      if (next.depth !== depth || !next.content.trim() || blockStart.test(next.content)) break;
+      rows.push(row(next.content));
+      index++;
     }
     result.push(rows.filter(Boolean).join(". ") + ".");
   }
