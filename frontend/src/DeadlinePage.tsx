@@ -7,6 +7,7 @@ import { LoadNotice, Overlay, SectionIntro } from "./ExtensionUi";
 import ContractCalendar from "./ContractCalendar";
 import { useWorkspacePortfolio } from "./PortfolioData";
 import { CalendarExport } from "./WorkspaceTools";
+import { ManualBadge } from "./ManualDates";
 
 const bands = [
   { id: "vencido", label: "Vencidos", tone: "red" },
@@ -27,12 +28,12 @@ export function useDeadlines(user: User) {
 
 export function ClientDeadlines({ user }: { user: User }) {
   const deadlines = useDeadlines(user);
-  const published = deadlines.data?.itens.filter((item) => item.status === "publicado").slice().sort((a, b) => a.dias_restantes - b.dias_restantes) || [];
+  const published = deadlines.data?.itens.filter((item) => item.status === "publicado" || item.origem === "manual").sort((a, b) => a.dias_restantes - b.dias_restantes) || [];
   return <section className="card panel extension-card">
     <div className="extension-section-head"><div><h2><CalendarClock size={17} /> Prazos</h2><p className="subtitle">Apenas datas-limite publicadas pelo escritório.</p></div><Link className="btn btn-outline" to="/prazos">Ver todos os prazos <ArrowRight size={15} /></Link></div>
     <LoadNotice loading={deadlines.isLoading} error={deadlines.error} />
     {deadlines.data && (!published.length ? <p className="muted">Nenhum prazo publicado no horizonte de 90 dias.</p> : <div className="deadline-preview">{published.slice(0, 3).map((item) =>
-      <Link key={item.contract_id} to={`/contratos/${item.contract_id}`}><strong>{item.code}</strong><span>{moneyDate(item.data_limite)} · {remaining(item.dias_restantes)}</span></Link>)}</div>)}
+      <Link key={item.contract_id} to={`/contratos/${item.contract_id}`}><strong>{item.code}</strong><span>{moneyDate(item.data_limite)} · {remaining(item.dias_restantes)}{item.origem === "manual" && <> <ManualBadge justification={item.justificativa} /></>}</span></Link>)}</div>)}
   </section>;
 }
 
@@ -41,7 +42,7 @@ export function DeadlinesPage({ user }: { user: User }) {
   const portfolio = useWorkspacePortfolio(user);
   const deadlines = useDeadlines(user);
   const simulation = useMutation({ mutationFn: extensions(user).simulateAlerts });
-  const items = deadlines.data?.itens.filter((item) => !client || item.status === "publicado") || [];
+  const items = deadlines.data?.itens.filter((item) => !client || item.status === "publicado" || item.origem === "manual") || [];
   return <div className="grid extension-page">
     <SectionIntro label={client ? "Portal da empresa" : "Gestão de riscos"} title="Prazos de não renovação"
       detail={deadlines.data ? `Data de referência: ${moneyDate(deadlines.data.hoje)} · Horizonte de 90 dias` : "Acompanhe as datas-limite de aviso por contrato."}
@@ -72,7 +73,7 @@ export function DeadlinesPage({ user }: { user: User }) {
 function DeadlineRow({ item }: { item: Deadline }) {
   const pending = item.status === "atualizacao_em_revisao";
   return <article className="deadline-item"><Link to={`/contratos/${item.contract_id}`}><strong>{item.code}</strong> <ArrowRight size={13} /></Link>
-    <span>{item.supplier} · {item.title}</span><strong>{moneyDate(item.data_limite)}</strong><span>{remaining(item.dias_restantes)}</span>
+    <span>{item.supplier} · {item.title}</span><strong>{moneyDate(item.data_limite)}{item.origem === "manual" && <> <ManualBadge justification={item.justificativa} /></>}</strong><span>{remaining(item.dias_restantes)}</span>
     <span className={`badge ${pending ? "badge-amber" : "badge-green"}`}>{pending ? "Atualização em revisão" : "Publicado"}</span>
   </article>;
 }

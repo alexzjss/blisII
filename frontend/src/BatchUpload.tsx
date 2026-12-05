@@ -8,7 +8,7 @@ import type { User } from "./extensionsApi";
 import { useWorkspacePortfolio } from "./PortfolioData";
 
 type Kind = "contrato" | "aditivo" | "minuta";
-type Preview = {
+export type Preview = {
   arquivo: string; sha256: string | null; paginas: number; ocr: boolean; alerta_seguranca: unknown;
   sugestao: { tipo: Kind | null; formalizado: boolean | null; vigencia_inicio: string | null; titulo: string | null; fornecedor: string | null };
   evidencias: Record<string, { pagina: number; trecho: string } | null>;
@@ -32,7 +32,7 @@ async function readEntry(entry: Entry): Promise<File[]> {
   return (await Promise.all(entries.map(readEntry))).flat();
 }
 
-export default function BatchUpload({ user }: { user: User }) {
+export default function BatchUpload({ user, tourPreviews }: { user: User; tourPreviews?: Preview[] }) {
   const portfolio = useWorkspacePortfolio(user);
   const client = useQueryClient();
   const folder = useRef<HTMLInputElement | null>(null);
@@ -46,13 +46,17 @@ export default function BatchUpload({ user }: { user: User }) {
       files.forEach((file) => form.append("files", file));
       return api<Preview[]>("/documents/classificar", { method: "POST", body: form });
     },
-    onSuccess: (items) => setDrafts(items.map((item) => ({
+    onSuccess: (items) => setDrafts(makeDrafts(items)),
+  });
+  function makeDrafts(items: Preview[]): Draft[] {
+    return items.map((item) => ({
       item, destination: String(item.contrato_sugerido?.id ?? (item.novo_contrato ? "new" : "")),
       company: portfolio.data?.companies.length === 1 ? String(portfolio.data.companies[0].id) : "",
       title: item.sugestao.titulo || "", supplier: item.sugestao.fornecedor || "", kind: item.sugestao.tipo || "contrato",
       formal: item.sugestao.formalizado === true, date: item.sugestao.vigencia_inicio || "", visibility: "interno", include: Boolean(item.sha256 && !item.erro),
-    }))),
-  });
+    }));
+  }
+  const visibleDrafts = tourPreviews ? makeDrafts(tourPreviews) : drafts;
   const confirm = useMutation({
     mutationFn: () => api<Confirmed[]>("/documents/confirmar", { method: "POST", body: JSON.stringify({
       itens: drafts.filter(({ include }) => include).map(({ item, destination, company, title, supplier, kind, formal, date, visibility }) => ({
@@ -101,21 +105,21 @@ export default function BatchUpload({ user }: { user: User }) {
       {selectionError && <p role="status">{selectionError}</p>}
       {classify.error && <p className="alert error" role="alert">{classify.error.message}</p>}
     </section>
-    {drafts.length > 0 && <form className="card panel" onSubmit={(event) => { event.preventDefault(); confirm.mutate(); }}>
+    {visibleDrafts.length > 0 && <form className="card panel" onSubmit={(event) => { event.preventDefault(); if (!tourPreviews) confirm.mutate(); }}>
       <h2>Conferir sugestões</h2>
       <div className="table-wrap" role="region" aria-label="Sugestões por documento" tabIndex={0}><table className="batch-table"><thead><tr><th>Documento</th><th>Destino</th><th>Classificação e vigência</th><th>Evidências da sugestão</th></tr></thead>
-        <tbody>{drafts.map((row, i) => <tr key={i}>
+        <tbody>{visibleDrafts.map((row, i) => <tr key={i}>
           <td><strong>{row.item.arquivo}</strong>{row.item.erro ? <p className="alert error">{row.item.erro}</p> : <>
             <p>{row.item.paginas} páginas</p>{row.item.ocr && <span className="badge badge-amber">OCR — conferir com original</span>}
             {Boolean(row.item.alerta_seguranca) && <span className="badge badge-red">Possível instrução maliciosa</span>}
-            <label className="batch-check"><input type="checkbox" checked={row.include} disabled={busy} onChange={(e) => update(i, { include: e.target.checked })} /> Confirmar este PDF</label>
+            <label className="batch-check"><input type="checkbox" checked={row.include} disabled={busy || Boolean(tourPreviews)} onChange={(e) => update(i, { include: e.target.checked })} /> Confirmar este PDF</label>
           </>}</td>
-          <td data-label="Destino">{!row.item.erro && <fieldset disabled={!row.include || busy}><label>Contrato<select className="input" required value={row.destination} onChange={(e) => update(i, { destination: e.target.value })}><option value="">Selecionar</option><option value="new">Novo contrato</option>{portfolio.data?.rows.map((contract) => <option key={contract.id} value={contract.id}>{contract.code} · {contract.supplier}</option>)}</select></label>
+          <td data-label="Destino">{!row.item.erro && <fieldset disabled={!row.include || busy || Boolean(tourPreviews)}><label>Contrato<select className="input" required value={row.destination} onChange={(e) => update(i, { destination: e.target.value })}><option value="">Selecionar</option><option value="new">Novo contrato</option>{portfolio.data?.rows.map((contract) => <option key={contract.id} value={contract.id}>{contract.code} · {contract.supplier}</option>)}</select></label>
             {row.item.contrato_sugerido && <small>Sugestão: {row.item.contrato_sugerido.codigo} · confiança {row.item.contrato_sugerido.confianca}. {row.item.contrato_sugerido.motivo}</small>}
             {row.destination === "new" && <><label>Empresa<select className="input" required value={row.company} onChange={(e) => update(i, { company: e.target.value })}><option value="">Selecionar</option>{portfolio.data?.companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}</select></label>
               <label>Título<input className="input" value={row.title} onChange={(e) => update(i, { title: e.target.value })} /></label><label>Fornecedor<input className="input" value={row.supplier} onChange={(e) => update(i, { supplier: e.target.value })} /></label></>}
           </fieldset>}</td>
-          <td data-label="Classificação e vigência">{!row.item.erro && <fieldset disabled={!row.include || busy}><label>Tipo<select className="input" value={row.kind} onChange={(e) => update(i, { kind: e.target.value as Kind, ...(e.target.value === "minuta" ? { formal: false } : {}) })}><option value="contrato">Contrato</option><option value="aditivo">Aditivo</option><option value="minuta">Minuta</option></select></label>
+          <td data-label="Classificação e vigência">{!row.item.erro && <fieldset disabled={!row.include || busy || Boolean(tourPreviews)}><label>Tipo<select className="input" value={row.kind} onChange={(e) => update(i, { kind: e.target.value as Kind, ...(e.target.value === "minuta" ? { formal: false } : {}) })}><option value="contrato">Contrato</option><option value="aditivo">Aditivo</option><option value="minuta">Minuta</option></select></label>
             <label className="batch-check"><input type="checkbox" checked={row.formal} disabled={row.kind === "minuta"} onChange={(e) => update(i, { formal: e.target.checked })} /> Formalizado</label>
             <label>Início da vigência<input className="input" type="date" value={row.date} onChange={(e) => update(i, { date: e.target.value })} /></label>
             <label>Visibilidade<select className="input" value={row.visibility} onChange={(e) => update(i, { visibility: e.target.value as Draft["visibility"] })}><option value="interno">Interno</option><option value="compartilhado">Compartilhado</option></select></label>

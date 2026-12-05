@@ -1,0 +1,6 @@
+.alerts-bell { position: relative; }
+.alerts-bell > span {
+  position: absolute; top: -4px; right: -3px; min-width: 1.15rem;
+  padding: 0 3px; border-radius: 999px; background: var(--action); color: var(--action-text);
+  font-size: .65rem; line-height: 1.15rem; text-align: center;
+}

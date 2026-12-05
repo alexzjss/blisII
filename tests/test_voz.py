@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 from backend.app import routes_voz
 from backend.app.db import Base, get_db
 from backend.app.main import create_app
-from backend.app.models import AuditEvent, User
+from backend.app.models import AuditEvent, Company, User
 from backend.app.routes_recursos import _map_audit_tipo
 from backend.app.security import create_mcp_token, create_token, hash_password
 
@@ -29,10 +29,14 @@ def voz_env(monkeypatch):
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     db = factory()
+    company = Company(name="Empresa de teste", cnpj="TESTE-VOZ")
+    db.add(company)
+    db.flush()
     user = User(
         email="voz@example.test",
         name="Cliente de teste",
         role="cliente",
+        company_id=company.id,
         password_hash=hash_password("senha"),
     )
     db.add(user)

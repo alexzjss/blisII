@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type { ContractStage, Evidence, User } from "./extensionsApi";
+import type { NoticeAdjustment } from "./ManualDates";
 
-export type Rule = { value: any; status: string; evidence_count: number; evidence: Evidence[]; gap_reason?: string | null; calculation?: any };
+export type Rule = { value: any; status: string; evidence_count: number; evidence: Evidence[]; gap_reason?: string | null; calculation?: any; ajuste_manual?: NoticeAdjustment };
 export type ContractRow = {
   id: number; company_id: number; code: string; supplier: string; title: string | null; end_date: string | null;
-  deadline?: string | null; stage?: ContractStage | null;
+  deadline?: string | null; deadline_origem?: "manual" | "calculada"; stage?: ContractStage | null;
   rules: Record<string, Rule> & { atualizacao_em_revisao: boolean; alterado: boolean };
 };
 export type PortfolioCompany = { id: number; name: string };

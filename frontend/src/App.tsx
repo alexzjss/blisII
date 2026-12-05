@@ -3,10 +3,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle, ArrowLeft, ArrowRight, Building2, CalendarClock, Check, CheckCircle2,
   ChevronRight, CircleHelp, Clock3, Download, ExternalLink, FileCheck2, FileText, LoaderCircle, ScanLine,
-  Bell, BookOpen, House, LogOut, MessageSquareText, Moon, RotateCcw, Scale, Send, Settings, ShieldCheck, Sparkles, Sun, UploadCloud, X,
+  BookOpen, House, LogOut, MessageSquareText, Moon, Play, RotateCcw, Scale, Send, Settings, ShieldCheck, Sparkles, Sun, UploadCloud, X,
 } from "lucide-react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, categoryNames, moneyDate } from "./api";
+import AdminDirectory from "./AdminDirectory";
+import Alerts from "./Alerts";
+import { ManualBadge, ManualDates, useManualDates } from "./ManualDates";
+import "./admin-dates-alerts.css";
 import { ContractActions, ContractForm, RemoveDocument } from "./ContractForm";
 import DecisionPipeline from "./DecisionPipeline";
 import ComparisonPanel from "./ComparisonPanel";
@@ -27,6 +31,8 @@ import GlobalSearch from "./GlobalSearch";
 import { CalendarExport, McpPanel } from "./WorkspaceTools";
 import DataExport, { ExportDataLink } from "./DataExport";
 import WorkspaceLibrary from "./WorkspaceLibrary";
+import GuidedDemo from "./GuidedDemo";
+import { TourButton, useVisualTour } from "./VisualTour";
 import MobileNavigation from "./MobileNavigation";
 import MobileEvidence, { useMobileKeyboard } from "./MobileEvidence";
 import AccessibilityPanel, { RouteHeadingFocus } from "./AccessibilityPanel";
@@ -70,24 +76,28 @@ function App() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [signedOut, setSignedOut] = useState(false);
+  const acceptLogin = (user: User) => {
+    queryClient.setQueryData(["me"], user);
+    setSignedOut(false);
+  };
+  const tour = useVisualTour(acceptLogin);
   const session = useQuery<User>({
     queryKey: ["me"], queryFn: () => api("/me"), enabled: !signedOut, retry: false, refetchOnWindowFocus: false,
   });
   if (session.isLoading) return <LoadingState />;
   if (signedOut || !session.data) {
+    if (location.pathname === "/demo-guiada") return <><DemoEntry onStart={tour.onStart} standalone />{tour.overlay}</>;
     return location.pathname === "/login"
-      ? <LoginPage onLogin={(user) => {
-        queryClient.setQueryData(["me"], user);
-        setSignedOut(false);
-      }} />
+      ? <><LoginPage onLogin={acceptLogin} onTour={tour.onStart} />{tour.overlay}</>
       : <Navigate to="/login" replace />;
   }
   if (location.pathname === "/login" || location.pathname === "/") {
     return <Navigate to={landing(session.data)} replace />;
   }
-  return (
-    <div className="app-shell">
-      <Header user={session.data} onLogout={async () => {
+  return <>
+    <div className="app-shell" key={session.data.id} data-session-user={session.data.id}>
+      <Header user={session.data} onTour={tour.onStart} onLogout={async () => {
+        await tour.stop();
         await api("/auth/logout", { method: "POST" });
         setSignedOut(true);
         queryClient.clear();
@@ -101,8 +111,9 @@ function App() {
           <Route path="/contratos" element={session.data.role !== "cliente" ? <WorkspaceContracts user={session.data} /> : <Navigate to="/portal" replace />} />
           <Route path="/revisoes" element={session.data.role === "advogado" ? <WorkspaceLibrary user={session.data} mode="review" /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/fontes" element={session.data.role !== "cliente" ? <WorkspaceLibrary user={session.data} mode="sources" /> : <Navigate to="/portal" replace />} />
-          <Route path="/envio-em-lote" element={session.data.role !== "cliente" ? <BatchUpload user={session.data} /> : <Navigate to="/portal" replace />} />
+          <Route path="/envio-em-lote" element={session.data.role !== "cliente" ? <BatchUpload user={session.data} tourPreviews={tour.previews} /> : <Navigate to="/portal" replace />} />
           <Route path="/exportar-dados" element={<DataExport key={location.search} user={session.data} />} />
+          <Route path="/demo-guiada" element={<DemoEntry onStart={tour.onStart} />} />
           <Route path="/como-decide" element={session.data.role === "advogado" ? <DecisionPipeline /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/portal" element={session.data.role === "cliente" ? <PortalPage user={session.data} /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/admin" element={session.data.role === "admin" ? <AdminPage /> : <Navigate to={landing(session.data)} replace />} />
@@ -117,11 +128,23 @@ function App() {
         <RouteHeadingFocus />
       </main>
       <FloatingAssistant key={session.data.id} user={session.data} />
-    </div>
-  );
+    </div>{tour.overlay}
+  </>;
 }
 
-function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> }) {
+function DemoEntry({ onStart, standalone }: { onStart: () => void; standalone?: boolean }) {
+  const [technical, setTechnical] = useState(false);
+  return <div className="tour-entry grid">
+    <section className="card panel"><h1>Demonstração guiada</h1>
+      <p>Veja o Klauz em ação, da carteira do cliente à revisão e publicação pelo escritório.</p>
+      <div className="tour-controls"><TourButton onStart={onStart} /><button className="btn btn-outline" onClick={() => setTechnical(!technical)} aria-expanded={technical}>Modo técnico</button>
+        {standalone && <Link to="/login" className="btn btn-quiet">Voltar ao login</Link>}</div>
+    </section>
+    {technical && <GuidedDemo standalone={standalone} />}
+  </div>;
+}
+
+function Header({ user, onLogout, onTour }: { user: User; onLogout: () => Promise<void>; onTour: () => void }) {
   const logout = useMutation({ mutationFn: async () => onLogout() });
   const questions = useQuestions(user, user.role === "advogado");
   const open = questions.data?.filter((question) => question.status === "aberta").length || 0;
@@ -138,6 +161,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> 
     { to: "/duvidas", label: client ? "Minhas dúvidas" : "Dúvidas", icon: MessageSquareText, count: open, tab: client ? "Dúvidas" : undefined },
     ...(!client ? [{ to: "/auditoria", label: "Auditoria", icon: Clock3 }, { to: "/qualidade", label: "Qualidade", icon: FileCheck2 }] : []),
     ...(!client && !admin ? [{ to: "/como-decide", label: "Como o Klauz decide", icon: Scale }] : []),
+    ...(!client ? [{ to: "/demo-guiada", label: "Demo guiada", icon: Play }] : []),
     ...(admin ? [{ to: "/admin", label: "Administração", icon: Settings }] : []),
     { to: "/exportar-dados", label: "Exportar dados", icon: Download },
     { to: "/chat", label: "Perguntar ao Klauz", icon: Sparkles, tab: "Chat" },
@@ -155,8 +179,9 @@ function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> 
       <span className="workspace-top-label"><Building2 size={16} /> {client ? "Portal da empresa" : "Gestão contratual"}</span>
       <div className="workspace-tools">
         <GlobalSearch userId={user.id} />
+        <TourButton compact onStart={onTour} />
         <span className="workspace-date">{new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" })}</span>
-        <Link to="/prazos" className="icon-btn" aria-label="Abrir prazos" title="Prazos"><Bell size={18} /></Link>
+        <Alerts key={user.id} user={user} />
         <AccessibilityPanel />
         <button className="icon-btn" type="button" onClick={toggleTheme} aria-label="Modo escuro" aria-pressed={dark} title={dark ? "Ativar tema claro" : "Ativar tema escuro"}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>
       </div>
@@ -183,7 +208,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> 
   </>;
 }
 
-function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
+function LoginPage({ onLogin, onTour }: { onLogin: (user: User) => void; onTour: () => void }) {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -246,6 +271,8 @@ function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
                 <ChevronRight className="demo-chevron" size={14} aria-hidden="true" />
               </button>)}
             </div>
+            <Link to="/demo-guiada" className="breadcrumb"><Play size={14} /> Abrir demo guiada</Link>
+            <TourButton onStart={onTour} />
           </section>
           <div className="login-fields">
             <div className="field"><label htmlFor="email">E-mail</label><input id="email" className="input" type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
@@ -271,7 +298,8 @@ function AdminPage() {
     onSuccess: () => setToastVisible(true),
   });
   return <div className="page narrow-page">
-    <div className="page-intro workspace-page-banner"><div><span className="eyebrow">Configurações do ambiente</span><h1>Administração</h1><p className="subtitle">Gerencie o ambiente de demonstração e conecte uma IA externa.</p></div></div>
+    <div className="page-intro workspace-page-banner"><div><span className="eyebrow">Configurações do ambiente</span><h1>Administração</h1><p className="subtitle">Gerencie empresas, usuários, acessos e o ambiente de demonstração.</p></div></div>
+    <AdminDirectory />
     <section className="card admin-reset-card">
       <div className="admin-reset-heading"><span className="kpi-icon"><RotateCcw size={20} /></span><div><h2>Carteira inicial</h2><p className="subtitle">Somente dados sintéticos</p></div></div>
       <p>Os envios, as revisões e as publicações da sessão serão descartados. A carteira original será restaurada e os documentos iniciais serão processados novamente.</p>
@@ -466,7 +494,7 @@ function PortfolioRow({ row, isClient }: { row: ContractRow; isClient: boolean }
     <td role="cell"><Link className="contract-link" to={`/contratos/${row.id}`}>{row.supplier || "Fornecedor não informado"} <ChevronRight size={14} /><br /><span className="muted">{row.code}{row.title && ` · ${row.title}`}</span></Link>{!isClient && row.rules.alterado && <span className="changed-mark">alterado</span>}</td>
     <td role="cell" data-label="Renovação automática"><span className={renewal === null ? "muted" : "strong"}>{renewal === null ? "—" : renewal ? "Sim" : "Não"}</span></td>
     <td role="cell" data-label="Aviso para não renovar" className="strong">{noticeText(notice)}</td>
-    <td role="cell" data-label="Data-limite do aviso"><span className="strong">{row.deadline ? dateLabel(row.deadline) : "—"}</span></td>
+    <td role="cell" data-label="Data-limite do aviso"><span className="strong">{dateLabel(row.deadline)}</span>{row.deadline_origem === "manual" && <> <ManualBadge justification={row.rules.aviso_nao_renovacao?.ajuste_manual?.justificativa} /></>}</td>
     <td role="cell" data-label="Situação">{!isClient && Object.keys(categoryNames).every((category) => !row.rules[category] || row.rules[category].status === "sem_publicacao") ? <span className="badge badge-gray"><CircleHelp size={13} aria-hidden="true" /> Não analisado</span> : <StatusBadge status={status} pending={false} />}
       {row.stage && <div className="portfolio-stage"><StageBadge stage={row.stage} /></div>}{rowPending && <span className="row-review"><Clock3 size={12} /> {isClient ? "Atualização em revisão" : "Atualização pendente"}</span>}</td>
     <td role="cell" data-label="Fontes"><span className="muted">{sourceCount ? `${sourceCount} ${sourceCount === 1 ? "fonte" : "fontes"}` : "—"}</span></td>
@@ -489,16 +517,22 @@ function ContractPage({ user }: { user: User }) {
   const detail = useQuery<any>({
     queryKey: ["contract", id], queryFn: () => api(`/contracts/${id}`), refetchInterval: 2_000,
   });
+  const dates = useManualDates(Number(id), Boolean(detail.data));
   if (detail.isLoading) return <LoadingState label="Carregando contrato..." />;
   if (detail.error) return <ErrorState error={detail.error as Error} />;
   const contract = detail.data;
   const isClient = user.role === "cliente";
+  const activeDates = dates.data?.filter((row) => !row.revogado_em) || [];
+  const startOverride = activeDates.find((row) => row.campo === "inicio_vigencia" && row.valor === contract.start_date);
+  const endOverride = activeDates.find((row) => row.campo === "termino_vigencia" && row.valor === contract.end_date);
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["contract", id] });
     queryClient.invalidateQueries({ queryKey: ["contracts"] });
     queryClient.invalidateQueries({ queryKey: ["history", id] });
     queryClient.invalidateQueries({ queryKey: ["comparacao", contract.id] });
     queryClient.invalidateQueries({ queryKey: ["prazos"] });
+    queryClient.invalidateQueries({ queryKey: ["datas-manuais", contract.id] });
+    queryClient.invalidateQueries({ queryKey: ["alertas"] });
     queryClient.invalidateQueries({ queryKey: ["linha-do-tempo", contract.id] });
     queryClient.invalidateQueries({ queryKey: ["painel"] });
     queryClient.invalidateQueries({ queryKey: ["valor"] });
@@ -516,7 +550,7 @@ function ContractPage({ user }: { user: User }) {
   const findings = contract.findings?.filter((item: any) => item.run_id === latestRun) || [];
   return <>
     <div className="detail-hero">
-      <div><Link to={isClient ? "/portal" : `/clientes/${contract.company_id}`} className="breadcrumb"><ArrowLeft size={13} /> Voltar à carteira</Link><div className="detail-code">{contract.code}{contract.supplier && ` · ${contract.supplier}`}</div><h1>{contract.title || "Contrato sem título"}</h1><p className="subtitle">Vigência: {dateLabel(contract.start_date)} a {dateLabel(contract.end_date)}</p>
+      <div><Link to={isClient ? "/portal" : `/clientes/${contract.company_id}`} className="breadcrumb"><ArrowLeft size={13} /> Voltar à carteira</Link><div className="detail-code">{contract.code}{contract.supplier && ` · ${contract.supplier}`}</div><h1>{contract.title || "Contrato sem título"}</h1><p className="subtitle">Vigência: {dateLabel(contract.start_date)}{startOverride && <> <ManualBadge justification={startOverride.justificativa} /></>} a {dateLabel(contract.end_date)}{endOverride && <> <ManualBadge justification={endOverride.justificativa} /></>}</p>
         {contract.stage && <div className="portfolio-stage"><StageBadge stage={contract.stage} /></div>}</div>
       <div className="detail-actions">
         {user.role === "advogado" && <Link className="btn btn-outline" to="/como-decide" state={{ contractId: contract.id }}>Como o Klauz decide <ArrowRight size={15} /></Link>}
@@ -527,6 +561,7 @@ function ContractPage({ user }: { user: User }) {
         {isClient && <Link className="btn btn-gold" to={`/duvidas?nova=1&contract_id=${contract.id}`}><MessageSquareText size={16} /> Perguntar ao escritório</Link>}
         {!isClient && <button className="btn btn-gold" onClick={() => setTab("documentos")}><UploadCloud size={16} /> Enviar documento</button>}
         {!isClient && <ContractActions key={contract.id} contract={contract} onChanged={refresh} isAdmin={user.role === "admin"} />}
+        {!isClient && <ManualDates key={`manual-dates:${contract.id}`} id={contract.id} changed={refresh} />}
       </div>
     </div>
     {contract.rules?.atualizacao_em_revisao && isClient && <div className="alert review-banner" role="status"><Clock3 size={20} /><div><strong>Atualização em revisão pelo escritório</strong><p>As conclusões abaixo são as últimas publicadas.</p></div></div>}
@@ -537,7 +572,7 @@ function ContractPage({ user }: { user: User }) {
     {tab === "comparacao" && <ComparisonPanel user={user} contractId={contract.id} code={contract.code} publications={contract.publications || []} formatRule={formatRule} />}
     {tab === "negociacao" && <ContractTimeline key={contract.id} user={user} id={contract.id} documents={contract.documents || []} refresh={refresh} />}
     {tab === "achados" && !isClient && <FindingsPanel contract={contract} findings={findings} onChanged={refresh} />}
-    {tab === "documentos" && <DocumentsPanel contract={contract} isClient={isClient} onChanged={refresh} />}
+    {tab === "documentos" && <div data-tour-documents><DocumentsPanel contract={contract} isClient={isClient} onChanged={refresh} /></div>}
     {tab === "historico" && <HistoryPanel contractId={id} publications={contract.publications || []} isClient={isClient} />}
   </>;
 }
@@ -575,7 +610,7 @@ function NoticeChain({ contract, finding, isClient, onReview }: { contract: any;
       <li className="chain-step chain-result"><span className="chain-index"><ShieldCheck size={16} /></span><div>
         <span>{isClient ? "Regra publicada" : gap ? "Regra em revisão" : "Regra vigente"}</span>
         <strong>{noticeText(rule?.value)}</strong>
-        <small>{contract.deadline ? `Data-limite: ${dateLabel(contract.deadline)}` : last?.clause_ref || last?.clause}</small>
+        <small>{contract.deadline ? `Data-limite: ${dateLabel(contract.deadline)}` : last?.clause_ref || last?.clause}{contract.deadline_origem === "manual" && <> <ManualBadge justification={rule?.ajuste_manual?.justificativa} /></>}</small>
       </div></li>
     </ol>}
     {gap && <div className="alert chain-gap" role="status"><AlertCircle size={15} /> {gap}</div>}
@@ -586,7 +621,8 @@ function NoticeChain({ contract, finding, isClient, onReview }: { contract: any;
 }
 
 function ContractSummary({ contract, isClient }: { contract: any; isClient: boolean }) {
-  const categories = Object.keys(categoryNames).filter((category) => !isClient || contract.rules?.[category]?.status === "publicado");
+  const manualNotice = contract.deadline_origem === "manual" ? contract.rules?.aviso_nao_renovacao?.ajuste_manual : undefined;
+  const categories = Object.keys(categoryNames).filter((category) => !isClient || contract.rules?.[category]?.status === "publicado" || (category === "aviso_nao_renovacao" && manualNotice));
   if (!categories.length) return <section className="card"><EmptyState title="Nenhuma conclusão publicada" detail="As regras ficam visíveis aqui depois da revisão do escritório." /></section>;
   return <div className="grid summary-grid">
     {categories.map((category) => {
@@ -595,12 +631,14 @@ function ContractSummary({ contract, isClient }: { contract: any; isClient: bool
       const value = current?.value || current?.value_json;
       const evidence = current?.evidence || [];
       const display = formatRule(category, value);
-      return <section className="card rule-detail" key={category}>
+      return <section className="card rule-detail" key={category} data-rule={category}>
         <h3>{categoryNames[category]}</h3>
         <p>{display || (current?.gap_reason ? "Revisão necessária" : "Aguardando análise")}</p>
         <LegalRuleFields category={category} value={legalRuleValue(category, value, contract.code)} />
         {current?.gap_reason && <div className="alert" style={{ marginTop: 12 }}>{current.gap_reason}</div>}
-        {current?.calculation?.resultado && <p className="muted" style={{ marginTop: 9 }}>Data-limite: <strong>{dateLabel(current.calculation.resultado)}</strong></p>}
+        {category === "aviso_nao_renovacao" && manualNotice
+          ? <p className="muted" style={{ marginTop: 9 }}>Data-limite: <strong>{dateLabel(manualNotice.valor)}</strong> <ManualBadge justification={manualNotice.justificativa} /></p>
+          : current?.calculation?.resultado && <p className="muted" style={{ marginTop: 9 }}>Data-limite: <strong>{dateLabel(current.calculation.resultado)}</strong></p>}
         {evidence.slice(0, 2).map((item: Evidence) => <EvidenceCard key={item.id} evidence={item} />)}
       </section>;
     })}
@@ -1018,7 +1056,7 @@ function ChatWorkspace({ user, contractId, selected, company, contracts, initial
     <section className="card chat-window">
       {!compact && <div className="chat-heading"><span className="kpi-icon"><img className="chat-symbol" src="/klaus-symbol.svg" alt="" /></span><div><h2>{user.role === "cliente" ? "Conversa com o Klauz" : "Assistente da carteira"}</h2><span className="doc-subtitle">Fontes e contexto autorizados</span></div></div>}
       <div className="chat-messages" ref={scrollArea} role="log" aria-label="Conversa">
-        {messages.map((message, index) => <div key={`${index}-${message.role}`} className={cx("message", message.role)}>
+        {messages.map((message, index) => <div key={`${index}-${message.role}`} className={cx("message", message.role)} data-trace={message.result?.trace_id ?? message.result?.agent_trace_id}>
           {message.result ? <VerifiedAnswer result={message.result} onSource={setSelectedEvidence} />
             : message.text.startsWith("IA indisponível") ? <div className="chat-unavailable"><AlertCircle size={16} /><div><strong>IA indisponível — conteúdo publicado continua acessível.</strong><Link to={landing(user)} className="breadcrumb">Consultar carteira <ArrowRight size={13} /></Link></div></div>
             : message.text}

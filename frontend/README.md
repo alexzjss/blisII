@@ -15,3 +15,25 @@ Início, filtros de etapa e Negociação usam exclusivamente dados reais da cart
 1. Entre com **Advogada Helena**, mude o tema e abra o assistente. Envie uma pergunta ou deixe texto no campo.
 2. Clique **Sair** sem recarregar a página. A tela de login deve aparecer de imediato, sem navegação interna ou assistente. Confirme na aba Rede que `POST /api/auth/logout` expirou o cookie de sessão.
 3. Na mesma aba, entre com **Jurídico Horizonte**. Confirme que aparece o portal da Horizonte, sem dados da Aurora. Abra o assistente e a busca: ambos devem estar vazios e o tema escolhido deve continuar ativo.
+
+### Administração, datas manuais e alertas
+
+Em uma stack **local descartável**, com a carteira inicial carregada e o frontend e a API no mesmo endereço, execute:
+
+```sh
+KLAUZ_ADMIN_TEST_URL=http://localhost:8013 node --test tests/admin-dates-alerts.test.mjs
+```
+
+O teste usa Chrome via Playwright e cria registros de administração, configura alertas e altera datas do contrato de demonstração. Não execute em uma carteira que precise ser preservada. Opcionalmente, defina `KLAUZ_SCREENSHOTS` para salvar capturas; nenhuma captura exibe senhas temporárias.
+
+### Demo guiada
+
+Clique **Iniciar demonstração** na tela de login, na barra superior ou em `/demo-guiada`. Após a confirmação, o tour percorre as telas reais, troca a sessão entre os perfis de demonstração e termina como cliente Aurora. O reset exclui todos os contratos e documentos que não fazem parte da carteira inicial da demonstração; use apenas uma stack descartável.
+
+O **Modo técnico** em `/demo-guiada` mostra as verificações detalhadas e usa tokens Bearer sem alterar o login atual.
+
+Para verificar o fluxo automático contra uma stack local descartável:
+
+```sh
+KLAUZ_TOUR_TEST_URL=http://localhost:5180 node --test tests/visual-tour.test.mjs
+```

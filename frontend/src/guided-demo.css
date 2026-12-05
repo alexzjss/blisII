@@ -1,0 +1,21 @@
+.guided-demo-standalone { max-width: min(1120px, calc(100% - 32px)); margin: 24px auto; }
+.guided-demo-grid { display: grid; grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr); gap: 14px; align-items: start; }
+.guided-demo progress { width: 100%; accent-color: var(--action); }
+.guided-demo-steps { list-style-position: inside; display: grid; gap: 2px; padding: 0; margin-bottom: 0; }
+.guided-demo-steps li { padding: 5px 7px; border-radius: 8px; font-size: 12px; }
+.guided-demo-steps li[aria-current] { background: var(--surface-raised); box-shadow: inset 3px 0 var(--action); font-weight: 700; }
+.guided-demo-steps small { margin-inline-start: 7px; font-size: 11px; color: var(--muted); }
+.guided-demo-live { overflow-wrap: anywhere; }
+.guided-demo-live h2 { margin-top: 14px; }
+.guided-demo-modes { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; border: 1px solid var(--control); border-radius: 12px; margin: 0; }
+.guided-demo-modes input { accent-color: var(--action); }
+.guided-demo-results { display: grid; gap: 4px; padding: 14px; background: var(--surface-raised); border-radius: 12px; }
+.guided-demo-results dt { font-weight: 700; }
+.guided-demo-results dd { margin: 0 0 8px; }
+.guided-demo-results dd:last-child { margin-bottom: 0; }
+.guided-demo-controls, .guided-demo-sources { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 14px; }
+.guided-demo-sources h3 { flex-basis: 100%; margin: 0; }
+@media (max-width: 780px) {
+  .guided-demo-grid { grid-template-columns: minmax(0, 1fr); }
+  .guided-demo-steps { max-height: 180px; overflow-y: auto; }
+}
