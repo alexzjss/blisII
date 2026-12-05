@@ -39,6 +39,7 @@ def create_tables(target_engine=None):
         documents = {column["name"] for column in inspector.get_columns("documents")}
         for name, definition in {
             "ocr": f"BOOLEAN NOT NULL DEFAULT {'FALSE' if postgres else '0'}",
+            "alerta_seguranca": "TEXT",
             "archived_at": timestamp,
             "populate_contract": "BOOLEAN",
         }.items():
@@ -82,4 +83,9 @@ def create_tables(target_engine=None):
             ts_type = "TIMESTAMPTZ DEFAULT NOW()" if postgres else "DATETIME DEFAULT CURRENT_TIMESTAMP"
             connection.execute(text(
                 f"ALTER TABLE questions ADD COLUMN created_at {ts_type}"
+            ))
+        trace_columns = {column["name"] for column in inspector.get_columns("agent_traces")}
+        if "verification_json" not in trace_columns:
+            connection.execute(text(
+                "ALTER TABLE agent_traces ADD COLUMN verification_json JSON"
             ))
