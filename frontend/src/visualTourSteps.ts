@@ -3,7 +3,7 @@ import { delay, jsonPost, type DemoRole } from "./demoApi";
 import { demoSteps, resetDemo, type Context } from "./demoSteps";
 import type { Evidence } from "./extensionsApi";
 
-export type TourContext = Context & { questionId?: number };
+export type TourContext = Context & { questionId?: number; publishedNotice?: boolean };
 type Step = {
   perfil: DemoRole;
   rota: (c: TourContext) => string;
@@ -132,17 +132,26 @@ export const tourSteps = [
   step({ perfil: "helena", rota: on("/revisoes"), seletor: ".library-grid > section:nth-child(2) .library-row",
     titulo: "Helena revisa e publica com a fonte",
     texto: "O escritório confirma os 60 dias no aditivo assinado e publica a conclusão e a evidência para a Aurora.",
-    acao: useExisting(6) }),
+    async acao(c) {
+      await useExisting(6)(c);
+      c.publishedNotice = true;
+    } }),
   step({ perfil: "helena", rota: question, seletor: ".library-question .extension-box",
     titulo: "O escritório responde à Aurora",
-    texto: "Helena responde à dúvida com o novo prazo e anexa a evidência que a Aurora já tem permissão para consultar.",
+    texto: "Helena responde à dúvida. Quando o prazo já foi publicado, a resposta inclui a conclusão e a fonte compartilhada.",
     async acao(c) {
-      const detail = await api<{ rules: Record<string, { evidence: Evidence[] }> }>(contract(c).replace("/contratos/", "/contracts/"));
-      const evidence = detail.rules.aviso_nao_renovacao?.evidence.find((item) => item.quote_verified);
-      if (!evidence) throw new Error("A publicação não retornou uma fonte verificada.");
+      question(c);
+      let evidence: Evidence | undefined;
+      if (c.publishedNotice) {
+        const detail = await api<{ rules: Record<string, { evidence: Evidence[] }> }>(contract(c).replace("/contratos/", "/contracts/"));
+        evidence = detail.rules.aviso_nao_renovacao?.evidence.find((item) => item.quote_verified);
+        if (!evidence) throw new Error("A publicação não retornou uma fonte verificada.");
+      }
       await api(`/questions/${c.questionId}/answer`, jsonPost({
-        answer: "Confirmamos: o prazo publicado para aviso de não renovação do contrato Alfa é de 60 dias, conforme o aditivo formalizado.",
-        evidence_ids: [evidence.id],
+        answer: c.publishedNotice
+          ? "Confirmamos: o prazo publicado para aviso de não renovação do contrato Alfa é de 60 dias, conforme o aditivo formalizado."
+          : "Recebemos sua dúvida. Consulte a conclusão vigente na carteira; o escritório informará quando houver uma atualização publicada.",
+        evidence_ids: evidence ? [evidence.id] : [],
       }));
     } }),
   step({ perfil: "helena", rota: on("/prazos"), seletor: ".workspace-calendar",
@@ -182,5 +191,5 @@ export const tourSteps = [
     } }),
   step({ perfil: "aurora", rota: question, seletor: ".library-question .extension-box",
     titulo: "A resposta do escritório está disponível",
-    texto: "A Aurora vê a dúvida marcada como respondida, a confirmação dos 60 dias e a fonte compartilhada pelo escritório." }),
+    texto: "A Aurora vê a dúvida marcada como respondida e pode consultar o retorno do escritório." }),
 ];

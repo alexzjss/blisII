@@ -23,8 +23,8 @@ function persist(state: Progress | null) {
   } catch { /* storage may be disabled */ }
 }
 function snapshot(c: TourContext): Partial<TourContext> {
-  const { contract, baseline, previews, documents, trace, questionId } = c;
-  return { contract, baseline, previews, documents, trace, questionId };
+  const { contract, baseline, previews, documents, trace, questionId, publishedNotice } = c;
+  return { contract, baseline, previews, documents, trace, questionId, publishedNotice };
 }
 
 export function TourButton({ onStart, compact = false }: { onStart: () => void; compact?: boolean }) {
@@ -173,7 +173,10 @@ export function useVisualTour(onLogin: (user: User) => void) {
       <div className="tour-meta"><span className="badge badge-amber">{profiles[step.perfil]}</span><span>{index + 1}/{tourSteps.length}</span></div>
       <div aria-live="polite" aria-atomic="true" data-tour-phase={phase}>
         <h2 id="visual-tour-title">{complete ? "Demonstração concluída" : step.titulo}</h2>
-        <p>{complete ? "Você acompanhou o contrato da regra inicial à revisão do escritório e à publicação. A Aurora recebeu a conclusão de 60 dias com fonte; a Horizonte continuou vendo apenas sua própria carteira." : step.texto}</p>
+        <p>{complete ? state.data.publishedNotice
+          ? "Você acompanhou o contrato da regra inicial à revisão do escritório e à publicação. A Aurora recebeu a conclusão de 60 dias com fonte; a Horizonte continuou vendo apenas sua própria carteira."
+          : "O roteiro terminou sem confirmar a publicação do novo prazo. A Aurora pode acompanhar o retorno do escritório em Minhas dúvidas."
+          : step.texto}</p>
         {!complete && phase === "loading" && <p className="muted">Carregando a etapa ao vivo…</p>}
         {!complete && note && <p className={phase === "error" ? "tour-error" : "muted"}>{note}</p>}
       </div>

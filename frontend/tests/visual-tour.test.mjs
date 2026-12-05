@@ -101,6 +101,22 @@ reviewCase("tentar novamente envia nova pergunta após resposta parcial ou indis
   assert.equal(state.data.trace, 112);
 });
 
+reviewCase("sem publicação confirmada, a resposta do escritório não alega prazo novo", async (page) => {
+  let sent;
+  await page.route("**/api/questions/42/answer", (route) => {
+    sent = route.request().postDataJSON();
+    return route.fulfill({ json: { status: "respondida" } });
+  });
+  await page.route("**/api/questions", (route) => route.fulfill({ json: [{
+    id: 42, text: "Dúvida já enviada", status: sent ? "respondida" : "aberta", answer: sent?.answer,
+  }] }));
+  await restoreStep(page, 12, { contract: 1, questionId: 42 });
+  await expect(page.locator(".tour-card [data-tour-phase]")).toHaveAttribute("data-tour-phase", "ready");
+  await expect(page.locator(".library-question")).toContainText("Consulte a conclusão vigente");
+  assert.doesNotMatch(sent.answer, /60/);
+  assert.deepEqual(sent.evidence_ids, []);
+});
+
 test("o roteiro visual percorre a carteira local sem intervenção depois do início", { skip: !origin, timeout: 240_000 }, async () => {
   assert.match(new URL(origin).hostname, /^(localhost|127\.0\.0\.1)$/);
   const browser = await chromium.launch();
