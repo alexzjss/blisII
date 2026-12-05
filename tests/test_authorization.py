@@ -363,7 +363,18 @@ def test_document_search_only_returns_company_shared_documents_for_client(scoped
     })
 
     assert historical["resultados"][0]["evidence"]["document_id"] == ids["doc_b_shared"]
-    assert historical["resultados"][0]["situacao"] == "regra publicada"
+    assert historical["resultados"][0]["situacao"] == "fonte de publicação histórica"
+
+    db.add(Publication(
+        contract_id=publication.contract_id, finding_id=publication.finding_id,
+        category=publication.category, value_json=publication.value_json,
+        evidence_json=publication.evidence_json, status="publicado", published_by=lawyer.id,
+    ))
+    db.flush()
+    current = execute_tool(db, client_b, "buscar_nos_documentos", {
+        "consulta": "prazo de 30 dias",
+    })
+    assert current["resultados"][0]["situacao"] == "regra publicada"
 
 
 def test_client_document_search_requires_publication_for_same_contract(scoped_api):
