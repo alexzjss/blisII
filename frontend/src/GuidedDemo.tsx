@@ -189,7 +189,7 @@ export default function GuidedDemo({ standalone = false }: { standalone?: boolea
       </section>
     </div>
     {confirmation && <Overlay title="Restaurar a base da demonstração?" close={() => setConfirmation(null)}>
-      <p>Esta ação substitui os dados da demonstração. Documentos enviados, revisões e publicações de teste serão descartados.</p>
+      <p>Esta ação restaura a carteira inicial da demonstração e exclui todos os contratos e documentos que não fazem parte dela, inclusive dados reais cadastrados fora da demo. Revisões e publicações são restauradas ao estado inicial.</p>
       <div className="guided-demo-controls">
         <button type="button" data-dialog-focus className="btn btn-outline" onClick={() => setConfirmation(null)}>Cancelar</button>
         <button type="button" className="btn btn-danger" onClick={() => confirmation === "start" ? start() : void restore()}>{confirmation === "start" ? "Restaurar e começar" : "Confirmar restauração"}</button>

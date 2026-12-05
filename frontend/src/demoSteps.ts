@@ -117,7 +117,7 @@ async function confirm(c: Context, names: readonly FileName[]) {
 export const demoSteps: Step[] = [
   {
     title: "Restaurar a demonstração",
-    narration: "A carteira sintética começa no mesmo estado em todas as apresentações. O reset substitui os dados da demonstração.",
+    narration: "O reset restaura a carteira inicial da demonstração e exclui os contratos e documentos que não fazem parte dela.",
     action: "Admin · POST /api/admin/reset-demo", expected: "Base inicial restaurada.",
     async run(c) {
       const output = await resetDemo(c);
