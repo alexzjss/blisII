@@ -337,6 +337,26 @@ def test_unverified_quote_forces_review():
     result = resolve_all([doc("base", "contrato")], facts)
     assert result["renovacao"].status == "revisao_necessaria"
     assert "não foi localizado" in result["renovacao"].gap_reason
+    assert result["renovacao"].evidence == []
+
+
+def test_unverified_fact_is_not_attached_to_finding():
+    facts = base_facts()
+    facts[4] = fact(
+        "base",
+        "limitacao_responsabilidade",
+        {"summary": "Limitada", "cap": "valor anual"},
+        verified=False,
+        clause="6.1.",
+    )
+    resolved = resolve_all([doc("base", "contrato")], facts)
+
+    findings = prepare_findings(1, 1, resolved, {})["findings"]
+    finding = next(row for row in findings if row["category"] == "limitacao_responsabilidade")
+
+    assert finding["evidence_json"] == []
+    assert finding["status"] == "revisao_necessaria"
+    assert finding["gap_reason"] == "Trecho citado não foi localizado no texto da página."
 
 
 def test_stale_run_does_not_write_findings():

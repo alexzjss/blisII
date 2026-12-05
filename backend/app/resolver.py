@@ -18,6 +18,7 @@ CATEGORIES = (
 CONFLICT_SENSITIVE = {"vigencia", "renovacao", "aviso_nao_renovacao"}
 OCR_REVIEW_REASON = "Texto obtido por OCR — conferir com o original antes de publicar"
 SECURITY_ALERT_REASON = "Possível instrução maliciosa no documento"
+UNVERIFIED_QUOTE_REASON = "Trecho citado não foi localizado no texto da página."
 MISSING_CLAUSE = (
     "Cláusula não localizada nos documentos formalizados — ausência de cláusula "
     "localizada não significa inexistência da obrigação."
@@ -41,6 +42,10 @@ def _get(obj: Any, key: str, default=None):
     if isinstance(obj, dict):
         return obj.get(key, default)
     return getattr(obj, key, default)
+
+
+def _quote_verified(fact):
+    return _get(fact, "quote_verified", False) is True
 
 
 def _date(value):
@@ -473,6 +478,8 @@ def resolve(contract, documents, facts, links):
         references = set(_get(document, "documents_referenced", []) or [])
         references.update(_get(document, "documents_referenced_missing", []) or [])
         for fact in doc_facts:
+            if not _quote_verified(fact):
+                continue
             references.update(_get(fact, "references_missing", []) or [])
             remete_a = _value(fact).get("remete_a")
             if remete_a:
@@ -507,10 +514,13 @@ def resolve(contract, documents, facts, links):
         chain: list[dict] = []
         base_facts = []
         if base:
-            base_facts = [
+            all_base_facts = [
                 fact for fact in fact_by_doc.get(_document_id(base), [])
                 if _get(fact, "category", _get(fact, "categoria")) == category
             ]
+            if any(not _quote_verified(fact) for fact in all_base_facts):
+                rule.gap_reason = UNVERIFIED_QUOTE_REASON
+            base_facts = [fact for fact in all_base_facts if _quote_verified(fact)]
         if base_facts:
             if _has_conflict(category, base_facts):
                 conflicts[category].append("Conflito entre fatos do contrato-base.")
@@ -519,16 +529,17 @@ def resolve(contract, documents, facts, links):
             ))
             chain.extend(_evidence(base, item) for item in base_facts)
             rule.value, value_gap = _structured_value(category, base_facts)
-            if any(not _get(item, "quote_verified", False) for item in base_facts):
-                rule.gap_reason = "Trecho citado não foi localizado no texto da página."
 
         applicable_facts = list(base_facts)
         for _, _, amendment in applied:
             did = _document_id(amendment)
-            candidates = [
+            all_candidates = [
                 fact for fact in fact_by_doc.get(did, [])
                 if _get(fact, "category", _get(fact, "categoria")) == category
             ]
+            if any(not _quote_verified(fact) for fact in all_candidates):
+                rule.gap_reason = UNVERIFIED_QUOTE_REASON
+            candidates = [fact for fact in all_candidates if _quote_verified(fact)]
             if not candidates:
                 continue
             candidates.sort(key=lambda fact: (
@@ -539,8 +550,6 @@ def resolve(contract, documents, facts, links):
             rule.value, value_gap = _structured_value(category, candidates)
             if _has_conflict(category, candidates):
                 conflicts[category].append("Conflito entre fatos do aditivo.")
-            if any(not _get(item, "quote_verified", False) for item in candidates):
-                rule.gap_reason = "Trecho citado não foi localizado no texto da página."
 
         relevant_references = set()
         for fact in applicable_facts:
