@@ -53,3 +53,43 @@ def test_agent_verifies_calculation_citation_only_when_quote_resolves(scoped_api
             "texto": answer, "motivo": "fonte inexistente",
         }]
         assert result["sugerir_encaminhamento"] is True
+
+
+def test_verified_search_excerpt_replaces_incomplete_rule_citation(scoped_api, monkeypatch):
+    client, db, ids, _ = scoped_api
+    publication = db.query(Publication).filter_by(contract_id=ids["contract_b"]).one()
+    evidence_id, = publication.calculation_json["evidence_ids"]
+    publication.evidence_json = [{
+        **publication.evidence_json[0], "id": evidence_id, "clause_ref": "Cláusula 2",
+        "quote": "", "quote_verified": False,
+    }]
+    db.commit()
+    answer = f"O aviso é de 30 dias [[fonte:{evidence_id}]]."
+
+    class BedrockStub:
+        def converse(self, messages, **kwargs):
+            if len(messages) == 1:
+                content = [
+                    {"toolUse": {"toolUseId": "regra", "name": "consultar_regra", "input": {
+                        "contrato": "CT-HOR-001", "categoria": "aviso_nao_renovacao",
+                    }}},
+                    {"toolUse": {"toolUseId": "busca", "name": "buscar_nos_documentos", "input": {
+                        "contrato": "CT-HOR-001", "consulta": "prazo público",
+                    }}},
+                ]
+            else:
+                content = [{"text": answer}]
+            return {"output": {"message": {"role": "assistant", "content": content}}}
+
+    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: BedrockStub())
+    response = client.post("/api/agent/ask", json={"question": "Qual é o aviso?"})
+    assert response.status_code == 200
+    result = response.json()
+    rule, search = [call["result"] for call in result["trace"]]
+    assert rule["evidence"][0]["id"] == evidence_id
+    assert not rule["evidence"][0]["quote_verified"]
+    search_evidence = search["resultados"][0]["evidence"]
+    assert search_evidence["id"] == evidence_id
+    assert search_evidence["quote_verified"]
+    assert result["citations"] == [search_evidence]
+    assert result["verificacao"]["status"] == "verificada"

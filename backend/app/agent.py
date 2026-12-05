@@ -363,14 +363,14 @@ def _compact_external_results(result, tipo):
 
 def _citation_index(value, index, required_ids):
     if isinstance(value, dict):
-        if value.get("external") is True and value.get("id"):
+        if value.get("external") is True and _complete_citation(value):
             index.setdefault(value["id"], value)
         evidence = value.get("evidence")
         if isinstance(evidence, list):
             for item in evidence:
-                if isinstance(item, dict) and item.get("id"):
+                if isinstance(item, dict) and _complete_citation(item):
                     index.setdefault(item["id"], item)
-        elif isinstance(evidence, dict) and evidence.get("id"):
+        elif isinstance(evidence, dict) and _complete_citation(evidence):
             index.setdefault(evidence["id"], evidence)
         calculation = value.get("calculation")
         if isinstance(calculation, dict):
