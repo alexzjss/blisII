@@ -118,8 +118,9 @@ export function demoExtensions(user: User) {
     answerQuestion: (id: number, response: string, evidence: Evidence[]) => {
       const question = staff && allowedQuestions().find((item) => item.id === id);
       if (!question) throw new Error("Recurso não encontrado.");
-      Object.assign(question, { answer: response, evidence, status: "respondida", answered_by_name: user.name, answered_at: new Date().toISOString() });
-      return delay({ id, status: question.status });
+      const status = "respondida" as const;
+      officeQuestions[officeQuestions.indexOf(question)] = { ...question, answer: response, evidence, status, answered_by_name: user.name, answered_at: new Date().toISOString() };
+      return delay({ id, status });
     },
   };
 }
