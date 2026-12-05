@@ -39,6 +39,7 @@ from .security import (
     visible_company,
 )
 from .routes_contratos import contratos_router, get_contract
+from .routes_documentos import router as documents_router
 from .storage import storage_backend
 
 
@@ -281,12 +282,12 @@ def create_app(start_worker=True, initialize_db=True):
         }
 
     @api.post("/api/contracts/{contract_id}/documents")
-    async def upload_document(contract_id: int, file: UploadFile = File(...),
-                              kind: str = Form(...), formal_status: str = Form(...),
-                              effective_date: str | None = Form(None),
-                              visibility: str = Form("interno"),
-                              db: Session = Depends(get_db),
-                              user: User = Depends(require_role("advogado"))):
+    def upload_document(contract_id: int, file: UploadFile = File(...),
+                        kind: str = Form(...), formal_status: str = Form(...),
+                        effective_date: str | None = Form(None),
+                        visibility: str = Form("interno"),
+                        db: Session = Depends(get_db),
+                        user: User = Depends(require_role("advogado"))):
         contract = get_contract(db, user, contract_id)
         if kind not in ("contrato", "aditivo", "minuta"):
             raise HTTPException(status_code=400, detail="Tipo de documento inválido.")
@@ -294,8 +295,8 @@ def create_app(start_worker=True, initialize_db=True):
             parsed_effective_date = date.fromisoformat(effective_date) if effective_date else None
         except ValueError:
             raise HTTPException(status_code=400, detail="Data de vigência inválida.")
-        doc = await enqueue_upload(db, user, contract, file, kind, formal_status, parsed_effective_date,
-                                   visibility, storage_factory=storage_backend)
+        doc = enqueue_upload(db, user, contract, file, kind, formal_status, parsed_effective_date,
+                             visibility, storage_factory=storage_backend)
         db.commit()
         db.refresh(doc)
         return {"id": doc.id, "processing_status": doc.processing_status,
@@ -542,6 +543,7 @@ def create_app(start_worker=True, initialize_db=True):
 
     api.include_router(__import__(f"{__package__}.routes_avaliacao", fromlist=["router"]).router)
     api.include_router(contratos_router(contract_detail))
+    api.include_router(documents_router)
     api.include_router(routes_ics_busca.router)
     api.include_router(mcp_server.router)
     mcp_holder["mcp"] = mcp_server.mount_mcp_server(api)

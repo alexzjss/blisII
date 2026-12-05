@@ -31,6 +31,7 @@ class Supplier(Base):
     __tablename__ = "suppliers"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(180), unique=True)
+    cnpj: Mapped[str | None] = mapped_column(String(32))
 
 
 class Contract(Base):
@@ -59,6 +60,7 @@ class Document(Base):
     title: Mapped[str] = mapped_column(String(240))
     formal_status: Mapped[str] = mapped_column(String(20))
     effective_date: Mapped[object | None] = mapped_column(Date, nullable=True)
+    effective_date_override: Mapped[bool] = mapped_column(Boolean, default=False)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     storage_key: Mapped[str] = mapped_column(String(500))
     filename: Mapped[str] = mapped_column(String(255))

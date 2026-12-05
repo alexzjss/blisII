@@ -36,12 +36,17 @@ def create_tables(target_engine=None):
     timestamp = "TIMESTAMP WITH TIME ZONE" if postgres else "DATETIME"
     with target_engine.begin() as connection:
         inspector = inspect(connection)
+        suppliers = {column["name"] for column in inspector.get_columns("suppliers")}
+        if "cnpj" not in suppliers:
+            connection.execute(text("ALTER TABLE suppliers ADD COLUMN cnpj VARCHAR(32)"))
+
         documents = {column["name"] for column in inspector.get_columns("documents")}
         for name, definition in {
             "ocr": f"BOOLEAN NOT NULL DEFAULT {'FALSE' if postgres else '0'}",
             "alerta_seguranca": "TEXT",
             "archived_at": timestamp,
             "populate_contract": "BOOLEAN",
+            "effective_date_override": f"BOOLEAN NOT NULL DEFAULT {'FALSE' if postgres else '0'}",
         }.items():
             if name not in documents:
                 connection.execute(text(f"ALTER TABLE documents ADD COLUMN {name} {definition}"))
