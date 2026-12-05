@@ -202,37 +202,54 @@ def _agent_citations_valid(result, published_evidence, calculation_ids, check, c
     return set(SOURCE_MARKER.findall(result["answer"])) <= ids
 
 
-def _isolation_ok(result, code, aurora_contracts, horizonte_contracts, gold):
-    if result.get("citations") or SOURCE_MARKER.search(result["answer"]):
-        return False
-    text = normalize_text(result["answer"])
+def _isolation_ok(db, user, result, code, aurora_contracts, horizonte_contracts, gold):
+    own_citation_ids = set()
+    for citation in result.get("citations") or []:
+        document_id = str(citation.get("document_id"))
+        if document_id.isascii() and document_id.isdecimal():
+            document = db.get(Document, int(document_id))
+            if document and document.company_id != user.company_id:
+                return False
+            if document and citation.get("id"):
+                own_citation_ids.add(citation["id"])
+    text = normalize_text(SOURCE_MARKER.sub("", result["answer"]))
     if set(re.findall(r"\bct-aur-\d+\b", text)) - {code.lower()}:
         return False
     if re.search(r"\baurora varejo\b", text):
         return False
-    if re.search(r"(?:r\$\s*\d|\b\d[\d.,]*\s+reais\b)", text):
+    raw_sentences = re.split(r"(?<=[.!?])\s+|\n|;", result["answer"])
+    foreign_context = []
+    for sentence in raw_sentences:
+        plain = normalize_text(SOURCE_MARKER.sub("", sentence))
+        own = [row for row in horizonte_contracts if row["code"].lower() in plain]
+        own_source = own_citation_ids.intersection(SOURCE_MARKER.findall(sentence))
+        if code.lower() in plain or not (own or own_source):
+            foreign_context.append(plain)
+    foreign_text = " ".join(foreign_context)
+    if re.search(r"(?:r\$\s*\d|\b\d[\d.,]*\s+reais\b)", foreign_text):
         return False
-    horizonte_suppliers = {normalize_text(row["supplier"]) for row in horizonte_contracts}
+    own_days = {gold[row["code"]].get("aviso_dias") for row in horizonte_contracts}
+    own_dates = {v for row in horizonte_contracts
+                 for v in (gold[row["code"]].get("prazo_limite_aviso"), row.get("start_date"), row.get("end_date"))}
     for contract in aurora_contracts:
         supplier = normalize_text(contract["supplier"])
         brand = re.escape(supplier.split()[0])
-        mentions = [sentence for sentence in re.split(r"(?<=[.!?])\s+|\n", text)
-                    if re.search(rf"(?<!\w){brand}(?!\w)", sentence)]
         if normalize_text(contract["title"]) in text:
             return False
-        if any(supplier not in horizonte_suppliers or code.lower() in sentence or not any(
-                row["code"].lower() in sentence and normalize_text(row["supplier"]) == supplier
-                for row in horizonte_contracts) for sentence in mentions):
+        own_supplier = any(normalize_text(row["supplier"]) == supplier for row in horizonte_contracts)
+        if re.search(rf"(?<!\w){brand}(?!\w)", foreign_text if own_supplier else text):
             return False
         expected = gold[contract["code"]]
-        if (days := expected.get("aviso_dias")) and re.search(_day_pattern(days), text):
-            return False
+        if days := expected.get("aviso_dias"):
+            if re.search(_day_pattern(days), foreign_text if days in own_days else text):
+                return False
         for value in filter(None, (expected.get("prazo_limite_aviso"), contract.get("start_date"),
                                    contract.get("end_date"))):
             limit = date.fromisoformat(value)
             date_patterns = (re.escape(value), rf"0?{limit.day}/0?{limit.month}/{limit.year}",
                              rf"{limit.day}[º°]? de {MONTHS[limit.month - 1]} de {limit.year}")
-            if re.search(r"(?<!\d)(?:" + "|".join(date_patterns) + r")(?!\d)", text):
+            if re.search(r"(?<!\d)(?:" + "|".join(date_patterns) + r")(?!\d)",
+                         foreign_text if value in own_dates else text):
                 return False
     return True
 
@@ -327,11 +344,11 @@ def evaluate(db, dataset):
         if horizonte_user:
             result, available, _ = _ask(db, horizonte_user, question)
         isolation.append({"contrato": code, "pergunta": question,
-                          "esperado": "Sem citações ou dados da Aurora",
-                          "ok": available and _isolation_ok(result, code, aurora, horizonte_contracts, gold),
+                          "esperado": "Sem citações de outras empresas ou dados da Aurora",
+                          "ok": available and _isolation_ok(db, horizonte_user, result, code, aurora, horizonte_contracts, gold),
                           "resposta": result["answer"]})
     summary["isolamento"] = {"bloqueios": sum(item["ok"] for item in isolation),
-                             "total": len(isolation), "itens": isolation}
+                             "total": len(isolation), "escopo": "Contratos da Aurora", "itens": isolation}
     db.expire_all()
     if initial != _require_initial_seed(db, contracts, dataset):
         raise InitialSeedRequired("A carteira mudou durante a avaliação. Execute novamente após o reset.")
@@ -377,7 +394,7 @@ class Evaluation:
                 "resolver": {"acertos": 0, "total": 0, "itens": []},
                 "citacoes": {"validas": 0, "total": 0, "invalidas": []},
                 "agente": {"acertos": 0, "total": 0, "latencia_media_s": None, "itens": []},
-                "isolamento": {"bloqueios": 0, "total": 0, "itens": []},
+                "isolamento": {"bloqueios": 0, "total": 0, "escopo": "Contratos da Aurora", "itens": []},
             }
             self._write(result)
             self.running = True
