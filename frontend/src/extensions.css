@@ -33,6 +33,8 @@
 .comparison-table { min-width: 700px; table-layout: fixed; }
 .comparison-table th, .comparison-table td { vertical-align: top; }
 .comparison-table thead th:first-child { width: 16%; }
+.comparison-table thead th { white-space: normal; overflow-wrap: anywhere; }
+.comparison-table thead strong { font-size: 13px; text-transform: none; letter-spacing: normal; }
 .comparison-table tbody th { background: #f6f8fc; border-bottom: 1px solid #e5eaf1; }
 .comparison-table strong, .comparison-table small, .comparison-table cite { display: block; }
 .comparison-table .badge { margin: 0 4px 5px 0; }

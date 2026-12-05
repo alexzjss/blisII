@@ -6,12 +6,12 @@ import { LoadNotice, readable } from "./ExtensionUi";
 export default function ComparisonPanel({ user, contractId, code, formatRule }: { user: User; contractId: number; code: string; formatRule: (category: string, value: unknown) => string }) {
   const comparison = useQuery({ queryKey: ["comparacao", contractId], queryFn: () => extensions(user).comparison(contractId, code) });
   const docs = comparison.data?.documentos || [];
-  const categories = comparison.data?.categorias || [];
+  const categories = [...(comparison.data?.categorias || [])].sort((a, b) => Number(b.alterada) - Number(a.alterada));
   return <section className="card panel">
     <h2>Comparar versões</h2><p className="subtitle">Confira os valores por documento, o trecho literal e a versão aplicada pelo resolvedor.</p>
     <LoadNotice loading={comparison.isLoading} error={comparison.error} />
     {comparison.data && (!docs.length || !categories.length ? <p className="extension-empty">Nenhuma versão disponível para comparação.</p> : <div className="table-wrap comparison-wrap">
-      <table className="comparison-table">
+      <table className="comparison-table" style={{ minWidth: Math.max(700, 168 + docs.length * 215) }}>
         <thead><tr><th scope="col">Cláusula</th>{docs.map((doc) => <th scope="col" key={doc.document_id} className={doc.aplicado ? "applied-cell" : undefined}>
           <span className={`badge ${doc.aplicado ? "badge-green" : doc.motivo ? "badge-gray" : "badge-blue"}`}>{doc.aplicado ? "Documento aplicado" : doc.kind}</span>
           <strong>{doc.title}</strong><small>{doc.formal_status}{doc.effective_date ? ` · Vigência: ${moneyDate(doc.effective_date)}` : ""}</small>
