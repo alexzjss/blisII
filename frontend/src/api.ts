@@ -4,7 +4,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+async function apiResponse(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
   const response = await fetch(`/api${path}`, { ...init, headers, credentials: "same-origin" });
@@ -12,8 +12,24 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
     const message = await response.json().catch(() => ({}));
     throw new ApiError(response.status, typeof message.detail === "string" ? message.detail : "Não foi possível concluir esta ação.");
   }
+  return response;
+}
+
+export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await apiResponse(path, init);
   if (response.status === 204) return undefined as T;
   return response.json();
+}
+
+export async function downloadApi(path: string, filename: string) {
+  const response = await apiResponse(path);
+  if (response.headers.get("Content-Type")?.includes("text/html")) throw new ApiError(404, "Este download ainda não está disponível.");
+  const href = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
 export const moneyDate = (date?: string | null) =>

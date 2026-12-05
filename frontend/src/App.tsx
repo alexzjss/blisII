@@ -23,6 +23,10 @@ import { ContractRow, reviewStatuses, Rule, useWorkspacePortfolio } from "./Port
 import SuggestedQuestions, { suggestions } from "./SuggestedQuestions";
 import AssistantVoice from "./AssistantVoice";
 import BatchUpload from "./BatchUpload";
+import GlobalSearch from "./GlobalSearch";
+import { CalendarExport, McpPanel } from "./WorkspaceTools";
+import DataExport, { ExportDataLink } from "./DataExport";
+import WorkspaceLibrary from "./WorkspaceLibrary";
 
 type Publisher = string | { name?: string } | null;
 type Publication = { id: number; category: string; value: any; status: string; published_at?: string | null; published_by_name?: string | null; publisher?: Publisher; published_by?: Publisher | number };
@@ -84,9 +88,10 @@ function App() {
           <Route path="/clientes" element={session.data.role === "advogado" ? <CompaniesPage user={session.data} /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/clientes/:id" element={session.data.role !== "cliente" ? <CompanyPage user={session.data} /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/contratos" element={session.data.role !== "cliente" ? <WorkspaceContracts user={session.data} /> : <Navigate to="/portal" replace />} />
-          <Route path="/revisoes" element={session.data.role === "advogado" ? <WorkspaceContracts user={session.data} mode="review" /> : <Navigate to={landing(session.data)} replace />} />
-          <Route path="/fontes" element={session.data.role !== "cliente" ? <WorkspaceContracts user={session.data} mode="sources" /> : <Navigate to="/portal" replace />} />
+          <Route path="/revisoes" element={session.data.role === "advogado" ? <WorkspaceLibrary user={session.data} mode="review" /> : <Navigate to={landing(session.data)} replace />} />
+          <Route path="/fontes" element={session.data.role !== "cliente" ? <WorkspaceLibrary user={session.data} mode="sources" /> : <Navigate to="/portal" replace />} />
           <Route path="/envio-em-lote" element={session.data.role !== "cliente" ? <BatchUpload user={session.data} /> : <Navigate to="/portal" replace />} />
+          <Route path="/exportar-dados" element={<DataExport key={location.search} user={session.data} />} />
           <Route path="/como-decide" element={session.data.role === "advogado" ? <DecisionPipeline /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/portal" element={session.data.role === "cliente" ? <PortalPage user={session.data} /> : <Navigate to={landing(session.data)} replace />} />
           <Route path="/admin" element={session.data.role === "admin" ? <AdminPage /> : <Navigate to={landing(session.data)} replace />} />
@@ -134,6 +139,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => void }) {
     ...(!client ? [{ to: "/auditoria", label: "Auditoria", icon: Clock3 }, { to: "/qualidade", label: "Qualidade", icon: FileCheck2 }] : []),
     ...(!client && !admin ? [{ to: "/como-decide", label: "Como o Klauz decide", icon: Scale }] : []),
     ...(admin ? [{ to: "/admin", label: "Administração", icon: Settings }] : []),
+    { to: "/exportar-dados", label: "Exportar dados", icon: Download },
     { to: "/chat", label: "Perguntar ao Klauz", icon: Sparkles },
   ];
   function toggleTheme() {
@@ -149,6 +155,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => void }) {
         aria-label={menu ? "Fechar menu" : "Abrir menu"} aria-expanded={menu} aria-controls="workspace-sidebar">{menu ? <X size={20} /> : <Menu size={20} />}</button>
       <span className="workspace-top-label"><Building2 size={16} /> {client ? "Portal da empresa" : "Gestão contratual"}</span>
       <div className="workspace-tools">
+        <GlobalSearch userId={user.id} />
         <span className="workspace-date">{new Intl.DateTimeFormat("pt-BR", { dateStyle: "medium" }).format(new Date())}</span>
         <Link to="/prazos" className="icon-btn" aria-label="Abrir prazos" title="Prazos"><Bell size={18} /></Link>
         <button className="icon-btn" type="button" onClick={toggleTheme} aria-label="Modo escuro" aria-pressed={dark} title={dark ? "Ativar tema claro" : "Ativar tema escuro"}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>
@@ -261,7 +268,7 @@ function AdminPage() {
     onSuccess: () => setToastVisible(true),
   });
   return <div className="page narrow-page">
-    <div className="page-intro"><div><span className="eyebrow">Ambiente de demonstração</span><h1>Administração</h1><p className="subtitle">Prepare a carteira inicial antes da próxima apresentação.</p></div></div>
+    <div className="page-intro workspace-page-banner"><div><span className="eyebrow">Configurações do ambiente</span><h1>Administração</h1><p className="subtitle">Gerencie o ambiente de demonstração e conecte uma IA externa.</p></div></div>
     <section className="card admin-reset-card">
       <div className="admin-reset-heading"><span className="kpi-icon"><RotateCcw size={20} /></span><div><h2>Carteira inicial</h2><p className="subtitle">Somente dados sintéticos</p></div></div>
       <p>Os envios, as revisões e as publicações da sessão serão descartados. A carteira original será restaurada e os documentos iniciais serão processados novamente.</p>
@@ -276,6 +283,7 @@ function AdminPage() {
       </button>
       {reset.isPending && <p className="admin-progress" role="status">Aguarde o processamento dos documentos iniciais.</p>}
     </section>
+    <McpPanel />
     <dialog className="review-dialog card" ref={confirmation} aria-labelledby="reset-confirm-title">
       <span className="eyebrow">Confirmação</span><h2 id="reset-confirm-title">Reiniciar demonstração?</h2>
       <p className="subtitle">Isso apaga as alterações da sessão e restaura a carteira original.</p>
@@ -328,18 +336,14 @@ function PortalPage({ user }: { user: User }) {
   return <Portfolio companyId={String(user.company_id || "")} isClient deadlinesCard={<ClientDeadlines user={user} />} />;
 }
 
-function WorkspaceContracts({ user, mode = "contracts" }: { user: User; mode?: "contracts" | "review" | "sources" }) {
+function WorkspaceContracts({ user }: { user: User }) {
   const portfolio = useWorkspacePortfolio(user);
-  const title = mode === "review" ? "Revisões e publicação" : mode === "sources" ? "Fontes e evidências" : "Contratos";
-  const detail = mode === "review" ? "Confira os achados que precisam de revisão antes de publicar." : mode === "sources" ?
-    "Consulte os documentos vinculados e suas localizações no contrato." : "Busque por código, título ou fornecedor e filtre por etapa ou situação.";
-  const rows = (portfolio.data?.rows || []).filter((row) => mode !== "review" || Object.keys(categoryNames).some((key) => reviewStatuses.includes(row.rules[key]?.status)));
   return <>
-    <div className="page-intro"><div><span className="eyebrow">Gestão contratual</span><h1>{title}</h1><p className="subtitle">{detail}</p></div>
-      {mode === "contracts" && <div className="portfolio-actions">{user.role === "advogado" && <Link className="btn btn-outline" to="/clientes">Carteira de clientes</Link>}<ContractForm /></div>}
+    <div className="page-intro"><div><span className="eyebrow">Gestão contratual</span><h1>Contratos</h1><p className="subtitle">Busque por código, título ou fornecedor e filtre por etapa ou situação.</p></div>
+      <div className="portfolio-actions"><CalendarExport />{user.role === "advogado" && <Link className="btn btn-outline" to="/clientes">Carteira de clientes</Link>}<ContractForm /></div>
     </div>
     {portfolio.isLoading ? <LoadingState /> : portfolio.error ? <ErrorState error={portfolio.error} /> :
-      <PortfolioTable key={mode} rows={rows} isClient={false} mode={mode} />}
+      <PortfolioTable rows={portfolio.data?.rows || []} isClient={false} />}
   </>;
 }
 
@@ -371,6 +375,8 @@ function Portfolio({ companyId, isClient, deadlinesCard, backTo = "/clientes" }:
         <p>{isClient ? "Consulte regras publicadas pelo escritório e confira as fontes de cada conclusão." : "Acompanhe os prazos de aviso, revise os achados e publique regras para a empresa."}</p>
       </div>
       <div className="portfolio-actions">{!isClient && <ContractForm key={companyId} companyId={companyId} />}
+        <CalendarExport />
+        <ExportDataLink companyId={Number(companyId)} />
         <Link className={cx("btn", isClient ? "btn-gold" : "btn-outline")} to={isClient ? "/chat" : "/duvidas"}>{isClient ? <Sparkles size={17} /> : <CircleHelp size={17} />}{isClient ? "Perguntar à IA" : "Caixa de dúvidas"}</Link>
       </div>
     </section>
@@ -386,7 +392,7 @@ function Portfolio({ companyId, isClient, deadlinesCard, backTo = "/clientes" }:
   </>;
 }
 
-function PortfolioTable({ rows, isClient, mode = "contracts" }: { rows: ContractRow[]; isClient: boolean; mode?: "contracts" | "review" | "sources" }) {
+function PortfolioTable({ rows, isClient }: { rows: ContractRow[]; isClient: boolean }) {
   const [params, setParams] = useSearchParams();
   const stage = params.get("etapa") || "";
   const [search, setSearch] = useState("");
@@ -400,8 +406,8 @@ function PortfolioTable({ rows, isClient, mode = "contracts" }: { rows: Contract
     return normalized([row.code, row.supplier, row.title].join(" ")).includes(normalized(search.trim()));
   });
   return <section className="card table-card">
-    <div className="section-heading"><div><h2>{isClient ? "Conclusões publicadas" : mode === "sources" ? "Documentos e fontes" : mode === "review" ? "Contratos em revisão" : "Regras contratuais"}</h2>
-      <p className="subtitle">Abra um contrato para ver {isClient ? "as fontes compartilhadas" : mode === "sources" ? "seus documentos" : "a cadeia de evidências"}.</p></div>
+    <div className="section-heading"><div><h2>{isClient ? "Conclusões publicadas" : "Regras contratuais"}</h2>
+      <p className="subtitle">Abra um contrato para ver {isClient ? "as fontes compartilhadas" : "a cadeia de evidências"}.</p></div>
       <span className="badge badge-blue">{matches.length} {matches.length === 1 ? "contrato" : "contratos"}</span></div>
     {!isClient && <div className="portfolio-filters">
       <label>Buscar contrato<input className="input" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Código, título ou fornecedor" /></label>
@@ -410,7 +416,7 @@ function PortfolioTable({ rows, isClient, mode = "contracts" }: { rows: Contract
     </div>}
     {!matches.length ? <EmptyState title="Nenhum contrato encontrado" detail={isClient ? "As conclusões aparecem aqui após publicação pelo escritório." : "Nenhum contrato corresponde à seleção atual."} /> : <div className="table-wrap" tabIndex={0} role="region" aria-label="Tabela de contratos">
         <table className="portfolio-table"><thead><tr><th>Fornecedor / contrato</th><th>Renovação automática</th><th>Aviso para não renovar</th><th>Data-limite do aviso</th><th>Situação</th><th>Fontes</th><th>Rescisão / responsabilidade</th></tr></thead>
-          <tbody>{matches.map((row) => <PortfolioRow key={row.id} row={row} isClient={isClient} openTab={mode === "review" ? "achados" : mode === "sources" ? "documentos" : undefined} />)}</tbody>
+          <tbody>{matches.map((row) => <PortfolioRow key={row.id} row={row} isClient={isClient} />)}</tbody>
         </table>
       </div>}
   </section>;
@@ -444,14 +450,14 @@ function OcrBadge() {
   return <span className="badge badge-amber"><ScanLine size={13} /> OCR — conferir com original</span>;
 }
 
-function PortfolioRow({ row, isClient, openTab }: { row: ContractRow; isClient: boolean; openTab?: string }) {
+function PortfolioRow({ row, isClient }: { row: ContractRow; isClient: boolean }) {
   const renewal = renewalValue(row.rules.renovacao?.value);
   const notice = row.rules.aviso_nao_renovacao?.value;
   const rowPending = row.rules.atualizacao_em_revisao === true;
   const status = row.rules.aviso_nao_renovacao?.status || row.rules.renovacao?.status || "sem_publicacao";
   const sourceCount = row.rules.aviso_nao_renovacao?.evidence_count || row.rules.renovacao?.evidence_count || 0;
   return <tr className={cx(rowPending && "changed-row")}>
-    <td><Link className="contract-link" to={`/contratos/${row.id}${openTab ? `?tab=${openTab}` : ""}`}>{row.supplier || "Fornecedor não informado"} <ChevronRight size={14} /><br /><span className="muted">{row.code}{row.title && ` · ${row.title}`}</span></Link>{!isClient && row.rules.alterado && <span className="changed-mark">alterado</span>}</td>
+    <td><Link className="contract-link" to={`/contratos/${row.id}`}>{row.supplier || "Fornecedor não informado"} <ChevronRight size={14} /><br /><span className="muted">{row.code}{row.title && ` · ${row.title}`}</span></Link>{!isClient && row.rules.alterado && <span className="changed-mark">alterado</span>}</td>
     <td><span className={renewal === null ? "muted" : "strong"}>{renewal === null ? "—" : renewal ? "Sim" : "Não"}</span></td>
     <td className="strong">{noticeText(notice)}</td>
     <td><span className="strong">{row.deadline ? dateLabel(row.deadline) : "—"}</span></td>
@@ -490,6 +496,7 @@ function ContractPage({ user }: { user: User }) {
     queryClient.invalidateQueries({ queryKey: ["linha-do-tempo", contract.id] });
     queryClient.invalidateQueries({ queryKey: ["painel"] });
     queryClient.invalidateQueries({ queryKey: ["valor"] });
+    queryClient.invalidateQueries({ queryKey: ["auditoria"] });
   };
   const tabs = [
     ["visao-geral", "Visão geral"], ["documentos", "Documentos"], ...(!isClient ? [["achados", "Achados"]] : []),
@@ -509,6 +516,8 @@ function ContractPage({ user }: { user: User }) {
         {user.role === "advogado" && <Link className="btn btn-outline" to="/como-decide" state={{ contractId: contract.id }}>Como o Klauz decide <ArrowRight size={15} /></Link>}
         <Link className="btn btn-outline" to={`/chat?contract_id=${contract.id}`}><Sparkles size={16} /> Perguntar ao Klauz</Link>
         <ContractPdf user={user} id={contract.id} code={contract.code} />
+        <CalendarExport contractId={contract.id} code={contract.code} />
+        <ExportDataLink contractId={contract.id} />
         {isClient && <Link className="btn btn-gold" to={`/duvidas?nova=1&contract_id=${contract.id}`}><MessageSquareText size={16} /> Perguntar ao escritório</Link>}
         {!isClient && <button className="btn btn-gold" onClick={() => setTab("documentos")}><UploadCloud size={16} /> Enviar documento</button>}
         {!isClient && <ContractActions key={contract.id} contract={contract} onChanged={refresh} isAdmin={user.role === "admin"} />}
@@ -719,6 +728,9 @@ function FindingCard({ finding, published, warning, onChanged }: { finding: any;
 }
 
 function DocumentsPanel({ contract, isClient, onChanged }: { contract: any; isClient: boolean; onChanged: () => void }) {
+  const [params] = useSearchParams();
+  const selectedDoc = params.get("documento");
+  const selectedPage = params.get("pagina");
   const [message, setMessage] = useState("");
   const upload = useMutation({
     mutationFn: (formData: FormData) => api(`/contracts/${contract.id}/documents`, { method: "POST", body: formData }),
@@ -749,7 +761,7 @@ function DocumentsPanel({ contract, isClient, onChanged }: { contract: any; isCl
     {retry.error && <ErrorState error={retry.error} />}
     {isMocked("seguranca") && !isClient && contract.code === "CT-AUR-001" && <SecurityPreview />}
     {!contract.documents?.length && <EmptyState title={isClient ? "Nenhum documento compartilhado" : "Nenhum documento enviado"} detail={isClient ? "Documentos liberados para consulta aparecerão aqui." : "Envie um PDF para iniciar a análise do contrato."} />}
-    {contract.documents?.map((document: any) => <div key={document.id} className="document-row">
+    {contract.documents?.map((document: any) => <div key={document.id} className={cx("document-row", selectedDoc === String(document.id) && "document-search-match")}>
       <div><div className="doc-title"><FileText size={14} style={{ verticalAlign: "middle", marginRight: 7 }} />{document.title}</div>
         <div className="doc-subtitle">{document.kind} · {document.pages || "—"} páginas · {document.visibility === "interno" ? "Interno" : "Compartilhado"}</div>
         {document.processing_error && <div className="evidence-meta">{document.processing_error}</div>}
@@ -761,7 +773,7 @@ function DocumentsPanel({ contract, isClient, onChanged }: { contract: any; isCl
           {document.processing_status === "concluido" ? "Processado" : document.processing_status === "erro" ? "Erro" : document.processing_status === "pendente" ? "Na fila" : "Processando"}
         </span>
         {document.processing_status === "erro" && !isClient && <button className="btn btn-outline" onClick={() => retry.mutate(document.id)}>Tentar novamente</button>}
-        <a className="icon-btn" href={`/api/documents/${document.id}/file`} target="_blank" rel="noreferrer" title="Abrir PDF"><Download size={15} /></a>
+        <a className="icon-btn" href={`/api/documents/${document.id}/file${selectedDoc === String(document.id) && selectedPage && /^\d+$/.test(selectedPage) ? `#page=${selectedPage}` : ""}`} target="_blank" rel="noreferrer" aria-label="Abrir PDF" title="Abrir PDF"><Download size={15} /></a>
         {!isClient && <RemoveDocument id={document.id} title={document.title} onChanged={onChanged} />}
       </div>
     </div>)}

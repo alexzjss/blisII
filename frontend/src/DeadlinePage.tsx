@@ -6,6 +6,7 @@ import { Deadline, extensions, User } from "./extensionsApi";
 import { LoadNotice, Overlay, SectionIntro } from "./ExtensionUi";
 import ContractCalendar from "./ContractCalendar";
 import { useWorkspacePortfolio } from "./PortfolioData";
+import { CalendarExport } from "./WorkspaceTools";
 
 const bands = [
   { id: "vencido", label: "Vencidos", tone: "red" },
@@ -44,7 +45,7 @@ export function DeadlinesPage({ user }: { user: User }) {
   return <div className="grid extension-page">
     <SectionIntro label={client ? "Portal da empresa" : "Gestão de riscos"} title="Prazos de não renovação"
       detail={deadlines.data ? `Data de referência: ${moneyDate(deadlines.data.hoje)} · Horizonte de 90 dias` : "Acompanhe as datas-limite de aviso por contrato."}
-      action={!client && <button className="btn btn-gold" onClick={() => simulation.mutate()} disabled={simulation.isPending}><Mail size={17} /> {simulation.isPending ? "Simulando…" : "Simular alertas"}</button>} />
+      action={<div className="status-group"><CalendarExport />{!client && <button className="btn btn-gold" onClick={() => simulation.mutate()} disabled={simulation.isPending}><Mail size={17} /> {simulation.isPending ? "Simulando…" : "Simular alertas"}</button>}</div>} />
     <LoadNotice loading={deadlines.isLoading} error={deadlines.error || simulation.error} />
     {deadlines.data && <>
       <ContractCalendar today={deadlines.data.hoje} deadlines={items} contracts={portfolio.data?.rows || []} />
