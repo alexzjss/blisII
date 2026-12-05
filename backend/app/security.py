@@ -1,0 +1,78 @@
+import os
+from datetime import datetime, timedelta, timezone
+
+import bcrypt
+import jwt
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+
+from .db import get_db
+from .models import Company, LawyerAssignment, User
+
+JWT_SECRET = os.getenv("JWT_SECRET", "dev-only-change-me")
+JWT_ALGORITHM = "HS256"
+
+
+def hash_password(password):
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+
+
+def verify_password(password, hashed):
+    try:
+        return bcrypt.checkpw(password.encode(), hashed.encode())
+    except (ValueError, TypeError):
+        return False
+
+
+def create_token(user):
+    now = datetime.now(timezone.utc)
+    return jwt.encode(
+        {"sub": str(user.id), "role": user.role, "iat": now, "exp": now + timedelta(hours=12)},
+        JWT_SECRET,
+        algorithm=JWT_ALGORITHM,
+    )
+
+
+def get_current_user(request: Request, db: Session = Depends(get_db)):
+    authorization = request.headers.get("Authorization", "")
+    token = authorization.removeprefix("Bearer ").strip() if authorization.startswith("Bearer ") else None
+    token = token or request.cookies.get("klauz_session")
+    if not token:
+        raise HTTPException(status_code=401, detail="Autenticação necessária.")
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        user_id = int(payload["sub"])
+    except (jwt.PyJWTError, ValueError, KeyError):
+        raise HTTPException(status_code=401, detail="Sessão inválida ou expirada.")
+    user = db.query(User).filter_by(id=user_id).first()
+    if not user:
+        raise HTTPException(status_code=401, detail="Sessão inválida ou expirada.")
+    return user
+
+
+def assigned_company_ids(db: Session, user: User):
+    if user.role == "admin":
+        return [row.id for row in db.query(Company.id).all()]
+    if user.role == "cliente":
+        return [user.company_id] if user.company_id else []
+    return [
+        row.company_id for row in
+        db.query(LawyerAssignment).filter_by(lawyer_id=user.id).all()
+    ]
+
+
+def require_role(*roles):
+    def dependency(user=Depends(get_current_user)):
+        if user.role not in roles:
+            raise HTTPException(status_code=403, detail="Acesso não permitido.")
+        return user
+    return dependency
+
+
+def visible_company(db: Session, user: User, company_id: int):
+    if company_id not in assigned_company_ids(db, user):
+        raise HTTPException(status_code=404, detail="Recurso não encontrado.")
+    company = db.query(Company).filter_by(id=company_id).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Recurso não encontrado.")
+    return company

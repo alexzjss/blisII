@@ -1,0 +1,381 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timedelta
+import json
+import re
+import unicodedata
+from typing import Any
+
+
+CATEGORIES = (
+    "vigencia",
+    "renovacao",
+    "aviso_nao_renovacao",
+    "rescisao",
+    "limitacao_responsabilidade",
+)
+MISSING_CLAUSE = (
+    "Cláusula não localizada nos documentos formalizados — ausência de cláusula "
+    "localizada não significa inexistência da obrigação."
+)
+
+
+@dataclass
+class ResolvedRule:
+    value: Any = None
+    status: str = "revisao_necessaria"
+    gap_reason: str | None = None
+    evidence: list[dict] = field(default_factory=list)
+    ignored: list[dict] = field(default_factory=list)
+    calculation: dict | None = None
+
+    def to_dict(self):
+        return asdict(self)
+
+
+def _get(obj: Any, key: str, default=None):
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def _date(value):
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str) and value:
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def _document_id(document):
+    return _get(document, "id", _get(document, "key"))
+
+
+def _value(fact):
+    result = _get(fact, "value_json", _get(fact, "value", {}))
+    return result if result is not None else {}
+
+
+def _normalize(value):
+    normalized = unicodedata.normalize("NFD", str(value or "")).casefold()
+    return " ".join(
+        "".join(char for char in normalized if unicodedata.category(char) != "Mn").split()
+    )
+
+
+def _amendment_number(value):
+    match = re.search(r"\baditivo\s*n[º°o.]*\s*(\d+)", str(value or ""), re.IGNORECASE)
+    return int(match.group(1)) if match else None
+
+
+def _targets_other_contract(target, code):
+    if not target or not code:
+        return False
+    return not re.search(rf"(?<!\w){re.escape(str(code))}(?!\w)", str(target), re.IGNORECASE)
+
+
+def _stable_value(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _notice_days(value):
+    return value.get("dias", value.get("notice_days"))
+
+
+def _notice_unit(value):
+    return value.get("unidade", value.get("unit"))
+
+
+def _renewal_enabled(value):
+    return value.get("renovacao_automatica", value.get("auto_renewal"))
+
+
+def _is_formal(document):
+    status = _get(document, "formal_status", _get(document, "formalizado"))
+    return status is True or status in ("formalizado", "assinado")
+
+
+def _evidence(document, fact):
+    document_id = _document_id(document)
+    page = int(_get(fact, "page", 1) or 1)
+    clause = _get(fact, "clause_ref", _get(fact, "clausula", f"p.{page}")) or f"p.{page}"
+    return {
+        "id": f"{document_id}:{page}:{clause}",
+        "document_id": document_id,
+        "document_title": _get(document, "title", _get(document, "filename", "Documento")),
+        "document_kind": _get(document, "kind"),
+        "page": page,
+        "clause_ref": clause,
+        "quote": _get(fact, "quote", _get(fact, "trecho", "")),
+        "quote_verified": bool(_get(fact, "quote_verified", False)),
+    }
+
+
+def resolve(contract, documents, facts, links):
+    """Resolve document facts without model calls or dependence on upload ordering."""
+    contract_id = _get(contract, "id", _get(contract, "key"))
+    company_id = _get(contract, "company_id", _get(contract, "company_key"))
+    code = _get(contract, "code", "")
+    fact_by_doc: dict[Any, list] = {}
+    for fact in facts:
+        fact_by_doc.setdefault(_get(fact, "document_id", _get(fact, "document_key")), []).append(fact)
+    link_by_doc = {
+        _get(link, "document_id", _get(link, "document_key")): link for link in links
+    }
+
+    eligible = []
+    mismatch_documents = []
+    ignored_global = []
+    conflicts: dict[str, list[str]] = {category: [] for category in CATEGORIES}
+    for document in documents:
+        if _get(document, "contract_id", _get(document, "contract_key")) != contract_id:
+            continue
+        if _get(document, "company_id", _get(document, "company_key")) != company_id:
+            continue
+        if _get(document, "processing_status", "concluido") != "concluido":
+            continue
+        kind = _get(document, "kind", _get(document, "tipo"))
+        formal = _get(document, "formal_status", _get(document, "formalizado"))
+        warning = _get(document, "extraction_warning")
+        if warning:
+            mismatch_documents.append((document, warning))
+            continue
+        if kind == "minuta" or formal in ("minuta", False):
+            ignored_global.append(
+                {"document_id": _document_id(document), "reason": "minuta/proposta não formalizada"}
+            )
+            continue
+        eligible.append(document)
+
+    bases = [d for d in eligible if _get(d, "kind", _get(d, "tipo")) == "contrato"]
+    amendments = [d for d in eligible if _get(d, "kind", _get(d, "tipo")) == "aditivo"]
+    bases.sort(key=lambda d: (_date(_get(d, "effective_date", _get(d, "data_vigencia"))) or date.min,
+                              str(_document_id(d))))
+    base = bases[0] if bases else None
+    applied = []
+
+    for amendment in amendments:
+        did = _document_id(amendment)
+        link = link_by_doc.get(did)
+        target = _get(link, "target_contract_code") if link else _get(amendment, "target_contract_code")
+        amendment_facts = fact_by_doc.get(did, [])
+        affected = {_get(f, "category", _get(f, "categoria")) for f in amendment_facts}
+        if not affected and link:
+            affected.update(_get(link, "categories_changed", []) or [])
+        if _targets_other_contract(target, code):
+            if not affected:
+                affected = set(CATEGORIES)
+            ignored_global.append({
+                "document_id": did,
+                "reason": f"aditivo referencia outro contrato ({target})",
+            })
+            for category in affected:
+                if category in conflicts:
+                    conflicts[category].append(f"aditivo referencia outro contrato ({target})")
+            continue
+        if not _is_formal(amendment):
+            ignored_global.append({
+                "document_id": did,
+                "reason": "aditivo não formalizado conforme cadastro do documento",
+            })
+            for category in affected:
+                if category in conflicts:
+                    conflicts[category].append(
+                        "divergência entre cadastro e formalização identificada no texto"
+                    )
+            continue
+        effective_date = _date(
+            _get(link, "effective_date") if link and _get(link, "effective_date") is not None
+            else _get(amendment, "effective_date", _get(amendment, "data_vigencia"))
+        )
+        if effective_date is None:
+            ignored_global.append({
+                "document_id": did,
+                "reason": "aditivo sem data de vigência identificada",
+            })
+            for category in affected:
+                if category in conflicts:
+                    conflicts[category].append("aditivo sem data de vigência identificada")
+            continue
+        applied.append((effective_date, str(did), amendment))
+
+    applied.sort(key=lambda row: (row[0], row[1]))
+    grouped_dates: dict[date, dict[str, set[str]]] = {}
+    for effective_date, _, document in applied:
+        did = _document_id(document)
+        for fact in fact_by_doc.get(did, []):
+            category = _get(fact, "category", _get(fact, "categoria"))
+            if category not in CATEGORIES:
+                continue
+            grouped_dates.setdefault(effective_date, {}).setdefault(category, set()).add(
+                _stable_value(_value(fact))
+            )
+    for when, by_category in grouped_dates.items():
+        for category, values in by_category.items():
+            if len(values) > 1:
+                conflicts[category].append(
+                    f"Conflito entre aditivos com vigência em {when.isoformat()}"
+                )
+
+    all_formal_amendments = [
+        d for d in eligible
+        if _get(d, "kind", _get(d, "tipo")) == "aditivo"
+        and _is_formal(d)
+        and not _targets_other_contract(
+            _get(link_by_doc.get(_document_id(d)), "target_contract_code")
+            or _get(d, "target_contract_code"),
+            code,
+        )
+    ]
+    present_numbers = {
+        _get(d, "amendment_number", _get(d, "numero_aditivo"))
+        for d in all_formal_amendments
+        if _get(d, "amendment_number", _get(d, "numero_aditivo")) is not None
+    }
+
+    def missing_references(document, doc_facts):
+        references = set(_get(document, "documents_referenced", []) or [])
+        references.update(_get(document, "documents_referenced_missing", []) or [])
+        for fact in doc_facts:
+            references.update(_get(fact, "references_missing", []) or [])
+            remete_a = _value(fact).get("remete_a")
+            if remete_a:
+                references.add(remete_a)
+        missing = set()
+        for reference in references:
+            number = _amendment_number(reference)
+            if number is not None and number not in present_numbers:
+                missing.add(reference)
+        return missing
+
+    for document, warning in mismatch_documents:
+        affected = {
+            _get(f, "category", _get(f, "categoria"))
+            for f in fact_by_doc.get(_document_id(document), [])
+        }
+        link = link_by_doc.get(_document_id(document))
+        if link:
+            affected.update(_get(link, "categories_changed", []) or [])
+        if not affected:
+            affected = set(CATEGORIES)
+        ignored_global.append({"document_id": _document_id(document), "reason": warning})
+        for category in affected:
+            if category in conflicts:
+                conflicts[category].append(warning)
+    output = {}
+    for category in CATEGORIES:
+        rule = ResolvedRule(ignored=list(ignored_global))
+        chain: list[dict] = []
+        base_facts = []
+        if base:
+            base_facts = [
+                fact for fact in fact_by_doc.get(_document_id(base), [])
+                if _get(fact, "category", _get(fact, "categoria")) == category
+            ]
+        if base_facts:
+            if len({_stable_value(_value(fact)) for fact in base_facts}) > 1:
+                conflicts[category].append("Conflito entre fatos do contrato-base.")
+            base_facts.sort(key=lambda fact: (
+                int(_get(fact, "page", 1) or 1), str(_get(fact, "clause_ref", ""))
+            ))
+            fact = base_facts[-1]
+            chain.append(_evidence(base, fact))
+            rule.value = _value(fact)
+            if not _get(fact, "quote_verified", False):
+                rule.gap_reason = "Trecho citado não foi localizado no texto da página."
+
+        applicable_facts = list(base_facts)
+        for _, _, amendment in applied:
+            did = _document_id(amendment)
+            candidates = [
+                fact for fact in fact_by_doc.get(did, [])
+                if _get(fact, "category", _get(fact, "categoria")) == category
+            ]
+            if not candidates:
+                continue
+            candidates.sort(key=lambda fact: (
+                int(_get(fact, "page", 1) or 1), str(_get(fact, "clause_ref", ""))
+            ))
+            fact = candidates[-1]
+            chain.append(_evidence(amendment, fact))
+            applicable_facts.extend(candidates)
+            rule.value = _value(fact)
+            if not _get(fact, "quote_verified", False):
+                rule.gap_reason = "Trecho citado não foi localizado no texto da página."
+
+        relevant_references = set()
+        for fact in applicable_facts:
+            relevant_references.update(_get(fact, "references_missing", []) or [])
+            remete_a = _value(fact).get("remete_a")
+            if remete_a:
+                relevant_references.add(remete_a)
+        for document in ([base] if base else []) + [row[2] for row in applied]:
+            doc_facts = [
+                fact for fact in fact_by_doc.get(_document_id(document), [])
+                if _get(fact, "category", _get(fact, "categoria")) == category
+            ]
+            absent = relevant_references.intersection(missing_references(document, doc_facts))
+            if absent:
+                reference = sorted(map(str, absent))[0]
+                rule.gap_reason = (
+                    f"Prazo remetido a {reference}, documento não encontrado entre os formalizados"
+                )
+
+        if conflicts[category]:
+            if not rule.gap_reason:
+                rule.gap_reason = "; ".join(dict.fromkeys(conflicts[category]))
+        if not applicable_facts:
+            rule.gap_reason = rule.gap_reason or MISSING_CLAUSE
+        rule.evidence = list(reversed(chain))
+        rule.status = "revisao_necessaria" if rule.gap_reason else "aguardando_revisao"
+        output[category] = rule
+
+    renewal = output["renovacao"].value or {}
+    notice = output["aviso_nao_renovacao"].value or {}
+    if _renewal_enabled(renewal) is True:
+        vigencia = output["vigencia"].value or {}
+        end_date = _date(vigencia.get("data_termino")) or _date(_get(contract, "end_date"))
+        notice_days = _notice_days(notice)
+        unit = _notice_unit(notice)
+        if end_date and isinstance(notice_days, int) and not isinstance(notice_days, bool) and unit == "corridos":
+            result = end_date - timedelta(days=notice_days)
+            evidence_ids = list(dict.fromkeys(
+                e["id"] for e in (
+                    output["vigencia"].evidence
+                    + output["renovacao"].evidence
+                    + output["aviso_nao_renovacao"].evidence
+                )
+            ))
+            output["aviso_nao_renovacao"].calculation = {
+                "data_base": end_date.isoformat(),
+                "antecedencia": notice_days,
+                "unidade": "corridos",
+                "resultado": result.isoformat(),
+                "evidence_ids": evidence_ids,
+            }
+        elif unit == "uteis":
+            output["aviso_nao_renovacao"].status = "revisao_necessaria"
+            output["aviso_nao_renovacao"].gap_reason = "dias úteis exigem revisão manual"
+        elif unit not in ("corridos", "uteis"):
+            output["aviso_nao_renovacao"].status = "revisao_necessaria"
+            output["aviso_nao_renovacao"].gap_reason = (
+                output["aviso_nao_renovacao"].gap_reason or "Unidade do prazo não identificada."
+            )
+        elif notice_days is None and not notice.get("remete_a"):
+            output["aviso_nao_renovacao"].status = "revisao_necessaria"
+            output["aviso_nao_renovacao"].gap_reason = (
+                output["aviso_nao_renovacao"].gap_reason or "Prazo de aviso não identificado."
+            )
+    elif _renewal_enabled(renewal) is False and _notice_days(notice) is None:
+        marker = _normalize(notice.get("marco", ""))
+        if marker.startswith("nao aplicavel"):
+            if output["aviso_nao_renovacao"].gap_reason in (None, MISSING_CLAUSE):
+                output["aviso_nao_renovacao"].gap_reason = None
+                output["aviso_nao_renovacao"].status = "aguardando_revisao"
+    return output

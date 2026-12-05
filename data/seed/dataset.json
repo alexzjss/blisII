@@ -1,0 +1,875 @@
+{
+  "_aviso": "Dados 100% sintéticos para demonstração. Empresas, CNPJs e contratos fictícios.",
+  "companies": [
+    {
+      "key": "aurora",
+      "name": "Aurora Varejo S.A.",
+      "cnpj": "00.000.001/0001-91"
+    },
+    {
+      "key": "horizonte",
+      "name": "Construtora Horizonte Ltda.",
+      "cnpj": "00.000.002/0001-72"
+    }
+  ],
+  "users": [
+    {
+      "email": "helena@klauz.demo",
+      "name": "Dra. Helena Prado",
+      "role": "advogado",
+      "company_key": null,
+      "password": "klauz2026",
+      "assigned_company_keys": [
+        "aurora",
+        "horizonte"
+      ]
+    },
+    {
+      "email": "compras@aurora.demo",
+      "name": "Marina Lopes (Compras — Aurora)",
+      "role": "cliente",
+      "company_key": "aurora",
+      "password": "klauz2026",
+      "assigned_company_keys": []
+    },
+    {
+      "email": "juridico@horizonte.demo",
+      "name": "Rafael Dias (Horizonte)",
+      "role": "cliente",
+      "company_key": "horizonte",
+      "password": "klauz2026",
+      "assigned_company_keys": []
+    },
+    {
+      "email": "admin@klauz.demo",
+      "name": "Administrador Klauz",
+      "role": "admin",
+      "company_key": null,
+      "password": "klauz2026",
+      "assigned_company_keys": []
+    }
+  ],
+  "contracts": [
+    {
+      "key": "alfa",
+      "company_key": "aurora",
+      "supplier": "Alfa Logística Ltda.",
+      "code": "CT-AUR-001",
+      "title": "Transporte e distribuição",
+      "start_date": "2026-04-01",
+      "end_date": "2027-03-31",
+      "documents": [
+        {
+          "key": "alfa-contrato",
+          "kind": "contrato",
+          "formal_status": "formalizado",
+          "effective_date": "2026-04-01",
+          "title": "Contrato CT-AUR-001 — Transporte e distribuição",
+          "visibility": "compartilhado",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Cláusula 1",
+              "heading": "CLÁUSULA 1 — DO OBJETO",
+              "text": "1.1. O presente contrato tem por objeto a prestação, pela CONTRATADA, de serviços de transporte rodoviário e distribuição de mercadorias, conforme especificações do Anexo I."
+            },
+            {
+              "ref": "Cláusula 2",
+              "heading": "CLÁUSULA 2 — DA VIGÊNCIA",
+              "text": "2.1. Este contrato vigorará pelo prazo de 12 (doze) meses, com início em 01/04/2026 e término em 31/03/2027."
+            },
+            {
+              "ref": "Cláusula 3",
+              "heading": "CLÁUSULA 3 — DA RENOVAÇÃO",
+              "text": "3.1. Findo o prazo de vigência, este contrato será renovado automaticamente por períodos sucessivos de 12 (doze) meses, salvo manifestação em contrário de qualquer das partes.\n3.2. A parte que não desejar a renovação deverá notificar a outra, por escrito, com antecedência mínima de 30 (trinta) dias corridos do término da vigência."
+            },
+            {
+              "ref": "Cláusula 4",
+              "heading": "CLÁUSULA 4 — DO PREÇO",
+              "text": "4.1. Pelos serviços, a CONTRATANTE pagará à CONTRATADA o valor mensal de R$ 85.000,00, reajustado anualmente pelo IPCA."
+            },
+            {
+              "ref": "Cláusula 5",
+              "heading": "CLÁUSULA 5 — DA RESCISÃO",
+              "text": "5.1. Qualquer das partes poderá rescindir este contrato, sem justa causa, mediante aviso prévio por escrito de 30 (trinta) dias.\n5.2. O descumprimento de obrigação contratual não sanado em 15 (quinze) dias após notificação autoriza a rescisão imediata pela parte inocente, sem prejuízo de perdas e danos."
+            },
+            {
+              "ref": "Cláusula 6",
+              "heading": "CLÁUSULA 6 — DA LIMITAÇÃO DE RESPONSABILIDADE",
+              "text": "6.1. A responsabilidade total da CONTRATADA por perdas e danos decorrentes deste contrato fica limitada a o valor total pago nos últimos 12 (doze) meses.\n6.2. A limitação não se aplica a danos decorrentes de dolo, culpa grave ou violação de confidencialidade."
+            },
+            {
+              "ref": "Cláusula 7",
+              "heading": "CLÁUSULA 7 — DO FORO",
+              "text": "7.1. Fica eleito o foro da Comarca de São Paulo/SP para dirimir quaisquer controvérsias oriundas deste contrato."
+            }
+          ]
+        },
+        {
+          "key": "alfa-aditivo-1",
+          "kind": "aditivo",
+          "formal_status": "formalizado",
+          "effective_date": "2026-12-01",
+          "title": "Termo Aditivo nº 1 ao Contrato CT-AUR-001 — Prazo de aviso para não renovação",
+          "visibility": "compartilhado",
+          "seed_phase": "demo",
+          "clauses": [
+            {
+              "ref": "Cláusula Primeira",
+              "heading": "CLÁUSULA PRIMEIRA — DA ALTERAÇÃO",
+              "text": "A Cláusula 3.2 do Contrato CT-AUR-001 passa a vigorar com a seguinte redação: \"3.2. A parte que não desejar a renovação deverá notificar a outra, por escrito, com antecedência mínima de 60 (sessenta) dias corridos do término da vigência.\""
+            },
+            {
+              "ref": "Cláusula Final",
+              "heading": "CLÁUSULA FINAL — DA VIGÊNCIA DO ADITIVO",
+              "text": "Este Termo Aditivo nº 1 ao Contrato CT-AUR-001 entra em vigor em 01/12/2026. Permanecem inalteradas e em pleno vigor as demais cláusulas do Contrato não modificadas por este instrumento. E, por estarem justas e acordadas, as partes assinam o presente instrumento em 28/11/2026."
+            }
+          ]
+        },
+        {
+          "key": "alfa-minuta-90",
+          "kind": "minuta",
+          "formal_status": "minuta",
+          "effective_date": null,
+          "title": "Minuta de aditivo ao Contrato CT-AUR-001 — Proposta de aviso de 90 dias (não assinada)",
+          "visibility": "interno",
+          "seed_phase": "demo",
+          "clauses": [
+            {
+              "ref": "Proposta",
+              "heading": "MINUTA — PROPOSTA EM NEGOCIAÇÃO (SEM EFEITO ATÉ ASSINATURA)",
+              "text": "Proposta da CONTRATADA, ainda em negociação: alterar a Cláusula 3.2 para exigir aviso de não renovação com antecedência mínima de 90 (noventa) dias corridos. Este documento é uma minuta para discussão, não foi assinado pelas partes e não produz efeitos."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "beta",
+      "company_key": "aurora",
+      "supplier": "Beta Tecnologia S.A.",
+      "code": "CT-AUR-002",
+      "title": "Licenciamento e suporte de ERP",
+      "start_date": "2026-07-01",
+      "end_date": "2027-06-30",
+      "documents": [
+        {
+          "key": "beta-contrato",
+          "kind": "contrato",
+          "formal_status": "formalizado",
+          "effective_date": "2026-07-01",
+          "title": "Contrato CT-AUR-002 — Licenciamento e suporte de ERP",
+          "visibility": "compartilhado",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Cláusula 1",
+              "heading": "CLÁUSULA 1 — DO OBJETO",
+              "text": "1.1. O presente contrato tem por objeto a prestação, pela CONTRATADA, de licenciamento de software de gestão (ERP) e suporte técnico, conforme especificações do Anexo I."
+            },
+            {
+              "ref": "Cláusula 2",
+              "heading": "CLÁUSULA 2 — DA VIGÊNCIA",
+              "text": "2.1. Este contrato vigorará pelo prazo de 12 (doze) meses, com início em 01/07/2026 e término em 30/06/2027."
+            },
+            {
+              "ref": "Cláusula 3",
+              "heading": "CLÁUSULA 3 — DA RENOVAÇÃO",
+              "text": "3.1. Findo o prazo de vigência, este contrato será renovado automaticamente por períodos sucessivos de 12 (doze) meses, salvo manifestação em contrário de qualquer das partes.\n3.2. A parte que não desejar a renovação deverá notificar a outra, por escrito, com antecedência mínima de 90 (noventa) dias corridos do término da vigência."
+            },
+            {
+              "ref": "Cláusula 4",
+              "heading": "CLÁUSULA 4 — DO PREÇO",
+              "text": "4.1. Pelos serviços, a CONTRATANTE pagará à CONTRATADA o valor mensal de R$ 42.000,00, reajustado anualmente pelo IPCA."
+            },
+            {
+              "ref": "Cláusula 5",
+              "heading": "CLÁUSULA 5 — DA RESCISÃO",
+              "text": "5.1. Qualquer das partes poderá rescindir este contrato, sem justa causa, mediante aviso prévio por escrito de 60 (sessenta) dias.\n5.2. O descumprimento de obrigação contratual não sanado em 15 (quinze) dias após notificação autoriza a rescisão imediata pela parte inocente, sem prejuízo de perdas e danos."
+            },
+            {
+              "ref": "Cláusula 6",
+              "heading": "CLÁUSULA 6 — DA LIMITAÇÃO DE RESPONSABILIDADE",
+              "text": "6.1. A responsabilidade total da CONTRATADA por perdas e danos decorrentes deste contrato fica limitada a R$ 500.000,00 (quinhentos mil reais).\n6.2. A limitação não se aplica a danos decorrentes de dolo, culpa grave ou violação de confidencialidade."
+            },
+            {
+              "ref": "Cláusula 7",
+              "heading": "CLÁUSULA 7 — DO FORO",
+              "text": "7.1. Fica eleito o foro da Comarca de São Paulo/SP para dirimir quaisquer controvérsias oriundas deste contrato."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "gama",
+      "company_key": "aurora",
+      "supplier": "Gama Serviços de Limpeza Ltda.",
+      "code": "CT-AUR-003",
+      "title": "Limpeza e conservação predial",
+      "start_date": "2026-01-15",
+      "end_date": "2027-01-14",
+      "documents": [
+        {
+          "key": "gama-contrato",
+          "kind": "contrato",
+          "formal_status": "formalizado",
+          "effective_date": "2026-01-15",
+          "title": "Contrato CT-AUR-003 — Limpeza e conservação predial",
+          "visibility": "compartilhado",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Cláusula 1",
+              "heading": "CLÁUSULA 1 — DO OBJETO",
+              "text": "1.1. O presente contrato tem por objeto a prestação, pela CONTRATADA, de serviços de limpeza e conservação predial, conforme especificações do Anexo I."
+            },
+            {
+              "ref": "Cláusula 2",
+              "heading": "CLÁUSULA 2 — DA VIGÊNCIA",
+              "text": "2.1. Este contrato vigorará pelo prazo de 12 (doze) meses, com início em 15/01/2026 e término em 14/01/2027."
+            },
+            {
+              "ref": "Cláusula 3",
+              "heading": "CLÁUSULA 3 — DA RENOVAÇÃO",
+              "text": "3.1. Este contrato não será renovado automaticamente. Eventual prorrogação dependerá de termo aditivo assinado pelas partes antes do término da vigência."
+            },
+            {
+              "ref": "Cláusula 4",
+              "heading": "CLÁUSULA 4 — DO PREÇO",
+              "text": "4.1. Pelos serviços, a CONTRATANTE pagará à CONTRATADA o valor mensal de R$ 31.500,00, reajustado anualmente pelo IPCA."
+            },
+            {
+              "ref": "Cláusula 5",
+              "heading": "CLÁUSULA 5 — DA RESCISÃO",
+              "text": "5.1. Qualquer das partes poderá rescindir este contrato, sem justa causa, mediante aviso prévio por escrito de 30 (trinta) dias.\n5.2. O descumprimento de obrigação contratual não sanado em 15 (quinze) dias após notificação autoriza a rescisão imediata pela parte inocente, sem prejuízo de perdas e danos."
+            },
+            {
+              "ref": "Cláusula 6",
+              "heading": "CLÁUSULA 6 — DA LIMITAÇÃO DE RESPONSABILIDADE",
+              "text": "6.1. A responsabilidade total da CONTRATADA por perdas e danos decorrentes deste contrato fica limitada a o valor de 6 (seis) mensalidades.\n6.2. A limitação não se aplica a danos decorrentes de dolo, culpa grave ou violação de confidencialidade."
+            },
+            {
+              "ref": "Cláusula 7",
+              "heading": "CLÁUSULA 7 — DO FORO",
+              "text": "7.1. Fica eleito o foro da Comarca de São Paulo/SP para dirimir quaisquer controvérsias oriundas deste contrato."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "delta",
+      "company_key": "aurora",
+      "supplier": "Delta Segurança Patrimonial Ltda.",
+      "code": "CT-AUR-004",
+      "title": "Vigilância patrimonial",
+      "start_date": "2026-03-01",
+      "end_date": "2027-02-28",
+      "documents": [
+        {
+          "key": "delta-contrato",
+          "kind": "contrato",
+          "formal_status": "formalizado",
+          "effective_date": "2026-03-01",
+          "title": "Contrato CT-AUR-004 — Vigilância patrimonial",
+          "visibility": "compartilhado",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Cláusula 1",
+              "heading": "CLÁUSULA 1 — DO OBJETO",
+              "text": "1.1. O presente contrato tem por objeto a prestação, pela CONTRATADA, de serviços de vigilância e segurança patrimonial, conforme especificações do Anexo I."
+            },
+            {
+              "ref": "Cláusula 2",
+              "heading": "CLÁUSULA 2 — DA VIGÊNCIA",
+              "text": "2.1. Este contrato vigorará pelo prazo de 12 (doze) meses, com início em 01/03/2026 e término em 28/02/2027."
+            },
+            {
+              "ref": "Cláusula 3",
+              "heading": "CLÁUSULA 3 — DA RENOVAÇÃO",
+              "text": "3.1. Findo o prazo de vigência, este contrato será renovado automaticamente por períodos sucessivos de 12 (doze) meses, salvo manifestação em contrário de qualquer das partes.\n3.2. A parte que não desejar a renovação deverá notificar a outra, por escrito, com antecedência mínima de 60 (sessenta) dias úteis do término da vigência."
+            },
+            {
+              "ref": "Cláusula 4",
+              "heading": "CLÁUSULA 4 — DO PREÇO",
+              "text": "4.1. Pelos serviços, a CONTRATANTE pagará à CONTRATADA o valor mensal de R$ 67.000,00, reajustado anualmente pelo IPCA."
+            },
+            {
+              "ref": "Cláusula 5",
+              "heading": "CLÁUSULA 5 — DA RESCISÃO",
+              "text": "5.1. Qualquer das partes poderá rescindir este contrato, sem justa causa, mediante aviso prévio por escrito de 30 (trinta) dias.\n5.2. O descumprimento de obrigação contratual não sanado em 15 (quinze) dias após notificação autoriza a rescisão imediata pela parte inocente, sem prejuízo de perdas e danos."
+            },
+            {
+              "ref": "Cláusula 6",
+              "heading": "CLÁUSULA 6 — DA LIMITAÇÃO DE RESPONSABILIDADE",
+              "text": "6.1. A responsabilidade total da CONTRATADA por perdas e danos decorrentes deste contrato fica limitada a o valor anual do contrato.\n6.2. A limitação não se aplica a danos decorrentes de dolo, culpa grave ou violação de confidencialidade."
+            },
+            {
+              "ref": "Cláusula 7",
+              "heading": "CLÁUSULA 7 — DO FORO",
+              "text": "7.1. Fica eleito o foro da Comarca de São Paulo/SP para dirimir quaisquer controvérsias oriundas deste contrato."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "epsilon",
+      "company_key": "aurora",
+      "supplier": "Épsilon Energia Comercializadora S.A.",
+      "code": "CT-AUR-005",
+      "title": "Fornecimento de energia no mercado livre",
+      "start_date": "2026-05-01",
+      "end_date": "2027-04-30",
+      "documents": [
+        {
+          "key": "epsilon-contrato",
+          "kind": "contrato",
+          "formal_status": "formalizado",
+          "effective_date": "2026-05-01",
+          "title": "Contrato CT-AUR-005 — Fornecimento de energia no mercado livre",
+          "visibility": "compartilhado",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Cláusula 1",
+              "heading": "CLÁUSULA 1 — DO OBJETO",
+              "text": "1.1. O presente contrato tem por objeto a prestação, pela CONTRATADA, de fornecimento de energia elétrica no ambiente de contratação livre, conforme especificações do Anexo I."
+            },
+            {
+              "ref": "Cláusula 2",
+              "heading": "CLÁUSULA 2 — DA VIGÊNCIA",
+              "text": "2.1. Este contrato vigorará pelo prazo de 12 (doze) meses, com início em 01/05/2026 e término em 30/04/2027."
+            },
+            {
+              "ref": "Cláusula 3",
+              "heading": "CLÁUSULA 3 — DA RENOVAÇÃO",
+              "text": "3.1. Findo o prazo de vigência, este contrato será renovado automaticamente por períodos sucessivos de 12 (doze) meses, salvo manifestação em contrário de qualquer das partes.\n3.2. A parte que não desejar a renovação deverá notificar a outra, por escrito, com antecedência mínima de 30 (trinta) dias corridos do término da vigência."
+            },
+            {
+              "ref": "Cláusula 4",
+              "heading": "CLÁUSULA 4 — DO PREÇO",
+              "text": "4.1. Pelos serviços, a CONTRATANTE pagará à CONTRATADA o valor mensal de R$ 120.000,00, reajustado anualmente pelo IPCA."
+            },
+            {
+              "ref": "Cláusula 5",
+              "heading": "CLÁUSULA 5 — DA RESCISÃO",
+              "text": "5.1. Qualquer das partes poderá rescindir este contrato, sem justa causa, mediante aviso prévio por escrito de 90 (noventa) dias.\n5.2. O descumprimento de obrigação contratual não sanado em 15 (quinze) dias após notificação autoriza a rescisão imediata pela parte inocente, sem prejuízo de perdas e danos."
+            },
+            {
+              "ref": "Cláusula 6",
+              "heading": "CLÁUSULA 6 — DA LIMITAÇÃO DE RESPONSABILIDADE",
+              "text": "6.1. A responsabilidade total da CONTRATADA por perdas e danos decorrentes deste contrato fica limitada a R$ 1.000.000,00 (um milhão de reais).\n6.2. A limitação não se aplica a danos decorrentes de dolo, culpa grave ou violação de confidencialidade."
+            },
+            {
+              "ref": "Cláusula 7",
+              "heading": "CLÁUSULA 7 — DO FORO",
+              "text": "7.1. Fica eleito o foro da Comarca de São Paulo/SP para dirimir quaisquer controvérsias oriundas deste contrato."
+            }
+          ]
+        },
+        {
+          "key": "epsilon-aditivo-1",
+          "kind": "aditivo",
+          "formal_status": "formalizado",
+          "effective_date": "2026-08-01",
+          "title": "Termo Aditivo nº 1 ao Contrato CT-AUR-005 — Prazo de aviso para não renovação",
+          "visibility": "compartilhado",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Cláusula Primeira",
+              "heading": "CLÁUSULA PRIMEIRA — DA ALTERAÇÃO",
+              "text": "A Cláusula 3.2 do Contrato CT-AUR-005 passa a vigorar com a seguinte redação: \"3.2. A parte que não desejar a renovação deverá notificar a outra, por escrito, com antecedência mínima de 45 (quarenta e cinco) dias corridos do término da vigência.\""
+            },
+            {
+              "ref": "Cláusula Final",
+              "heading": "CLÁUSULA FINAL — DA VIGÊNCIA DO ADITIVO",
+              "text": "Este Termo Aditivo nº 1 ao Contrato CT-AUR-005 entra em vigor em 01/08/2026. Permanecem inalteradas e em pleno vigor as demais cláusulas do Contrato não modificadas por este instrumento. E, por estarem justas e acordadas, as partes assinam o presente instrumento em 25/07/2026."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "zeta",
+      "company_key": "aurora",
+      "supplier": "Zeta Telecomunicações S.A.",
+      "code": "CT-AUR-006",
+      "title": "Links de dados e telefonia",
+      "start_date": "2026-02-01",
+      "end_date": "2027-01-31",
+      "documents": [
+        {
+          "key": "zeta-contrato",
+          "kind": "contrato",
+          "formal_status": "formalizado",
+          "effective_date": "2026-02-01",
+          "title": "Contrato CT-AUR-006 — Links de dados e telefonia",
+          "visibility": "compartilhado",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Cláusula 1",
+              "heading": "CLÁUSULA 1 — DO OBJETO",
+              "text": "1.1. O presente contrato tem por objeto a prestação, pela CONTRATADA, de serviços de links de dados dedicados e telefonia corporativa, conforme especificações do Anexo I."
+            },
+            {
+              "ref": "Cláusula 2",
+              "heading": "CLÁUSULA 2 — DA VIGÊNCIA",
+              "text": "2.1. Este contrato vigorará pelo prazo de 12 (doze) meses, com início em 01/02/2026 e término em 31/01/2027."
+            },
+            {
+              "ref": "Cláusula 3",
+              "heading": "CLÁUSULA 3 — DA RENOVAÇÃO",
+              "text": "3.1. Findo o prazo de vigência, este contrato será renovado automaticamente por períodos sucessivos de 12 (doze) meses, salvo manifestação em contrário.\n3.2. O prazo de antecedência para a notificação de não renovação será aquele estabelecido no Termo Aditivo nº 2 a este contrato."
+            },
+            {
+              "ref": "Cláusula 4",
+              "heading": "CLÁUSULA 4 — DO PREÇO",
+              "text": "4.1. Pelos serviços, a CONTRATANTE pagará à CONTRATADA o valor mensal de R$ 18.900,00, reajustado anualmente pelo IPCA."
+            },
+            {
+              "ref": "Cláusula 5",
+              "heading": "CLÁUSULA 5 — DA RESCISÃO",
+              "text": "5.1. Qualquer das partes poderá rescindir este contrato, sem justa causa, mediante aviso prévio por escrito de 30 (trinta) dias.\n5.2. O descumprimento de obrigação contratual não sanado em 15 (quinze) dias após notificação autoriza a rescisão imediata pela parte inocente, sem prejuízo de perdas e danos."
+            },
+            {
+              "ref": "Cláusula 6",
+              "heading": "CLÁUSULA 6 — DA LIMITAÇÃO DE RESPONSABILIDADE",
+              "text": "6.1. A responsabilidade total da CONTRATADA por perdas e danos decorrentes deste contrato fica limitada a o valor de 12 (doze) mensalidades.\n6.2. A limitação não se aplica a danos decorrentes de dolo, culpa grave ou violação de confidencialidade."
+            },
+            {
+              "ref": "Cláusula 7",
+              "heading": "CLÁUSULA 7 — DO FORO",
+              "text": "7.1. Fica eleito o foro da Comarca de São Paulo/SP para dirimir quaisquer controvérsias oriundas deste contrato."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "eta",
+      "company_key": "aurora",
+      "supplier": "Eta Alimentação Corporativa Ltda.",
+      "code": "CT-AUR-007",
+      "title": "Refeições para colaboradores",
+      "start_date": "2026-06-01",
+      "end_date": "2027-05-31",
+      "documents": [
+        {
+          "key": "eta-contrato",
+          "kind": "contrato",
+          "formal_status": "formalizado",
+          "effective_date": "2026-06-01",
+          "title": "Contrato CT-AUR-007 — Refeições para colaboradores",
+          "visibility": "compartilhado",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Cláusula 1",
+              "heading": "CLÁUSULA 1 — DO OBJETO",
+              "text": "1.1. O presente contrato tem por objeto a prestação, pela CONTRATADA, de fornecimento de refeições para o refeitório da CONTRATANTE, conforme especificações do Anexo I."
+            },
+            {
+              "ref": "Cláusula 2",
+              "heading": "CLÁUSULA 2 — DA VIGÊNCIA",
+              "text": "2.1. Este contrato vigorará pelo prazo de 12 (doze) meses, com início em 01/06/2026 e término em 31/05/2027."
+            },
+            {
+              "ref": "Cláusula 3",
+              "heading": "CLÁUSULA 3 — DA RENOVAÇÃO",
+              "text": "3.1. Findo o prazo de vigência, este contrato será renovado automaticamente por períodos sucessivos de 12 (doze) meses, salvo manifestação em contrário de qualquer das partes.\n3.2. A parte que não desejar a renovação deverá notificar a outra, por escrito, com antecedência mínima de 30 (trinta) dias corridos do término da vigência."
+            },
+            {
+              "ref": "Cláusula 4",
+              "heading": "CLÁUSULA 4 — DO PREÇO",
+              "text": "4.1. Pelos serviços, a CONTRATANTE pagará à CONTRATADA o valor mensal de R$ 54.000,00, reajustado anualmente pelo IPCA."
+            },
+            {
+              "ref": "Cláusula 5",
+              "heading": "CLÁUSULA 5 — DA RESCISÃO",
+              "text": "5.1. Qualquer das partes poderá rescindir este contrato, sem justa causa, mediante aviso prévio por escrito de 30 (trinta) dias.\n5.2. O descumprimento de obrigação contratual não sanado em 15 (quinze) dias após notificação autoriza a rescisão imediata pela parte inocente, sem prejuízo de perdas e danos."
+            },
+            {
+              "ref": "Cláusula 6",
+              "heading": "CLÁUSULA 6 — DA LIMITAÇÃO DE RESPONSABILIDADE",
+              "text": "6.1. A responsabilidade total da CONTRATADA por perdas e danos decorrentes deste contrato fica limitada a o valor das 3 (três) últimas faturas.\n6.2. A limitação não se aplica a danos decorrentes de dolo, culpa grave ou violação de confidencialidade."
+            },
+            {
+              "ref": "Cláusula 7",
+              "heading": "CLÁUSULA 7 — DO FORO",
+              "text": "7.1. Fica eleito o foro da Comarca de São Paulo/SP para dirimir quaisquer controvérsias oriundas deste contrato."
+            }
+          ]
+        },
+        {
+          "key": "eta-minuta-15",
+          "kind": "minuta",
+          "formal_status": "minuta",
+          "effective_date": null,
+          "title": "Minuta de aditivo ao Contrato CT-AUR-007 — Proposta de aviso de 15 dias (não assinada)",
+          "visibility": "interno",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Proposta",
+              "heading": "MINUTA — PROPOSTA EM NEGOCIAÇÃO (SEM EFEITO ATÉ ASSINATURA)",
+              "text": "Proposta da CONTRATANTE, em negociação: reduzir o prazo de aviso de não renovação da Cláusula 3.2 para 15 (quinze) dias corridos. Minuta para discussão, não assinada, sem efeitos."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "teta",
+      "company_key": "aurora",
+      "supplier": "Teta Manutenção Industrial Ltda.",
+      "code": "CT-AUR-008",
+      "title": "Manutenção de equipamentos",
+      "start_date": "2026-09-01",
+      "end_date": "2027-08-31",
+      "documents": [
+        {
+          "key": "teta-contrato",
+          "kind": "contrato",
+          "formal_status": "formalizado",
+          "effective_date": "2026-09-01",
+          "title": "Contrato CT-AUR-008 — Manutenção de equipamentos",
+          "visibility": "compartilhado",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Cláusula 1",
+              "heading": "CLÁUSULA 1 — DO OBJETO",
+              "text": "1.1. O presente contrato tem por objeto a prestação, pela CONTRATADA, de manutenção preventiva e corretiva de equipamentos industriais, conforme especificações do Anexo I."
+            },
+            {
+              "ref": "Cláusula 2",
+              "heading": "CLÁUSULA 2 — DA VIGÊNCIA",
+              "text": "2.1. Este contrato vigorará pelo prazo de 12 (doze) meses, com início em 01/09/2026 e término em 31/08/2027."
+            },
+            {
+              "ref": "Cláusula 4",
+              "heading": "CLÁUSULA 4 — DO PREÇO",
+              "text": "4.1. Pelos serviços, a CONTRATANTE pagará à CONTRATADA o valor mensal de R$ 23.700,00, reajustado anualmente pelo IPCA."
+            },
+            {
+              "ref": "Cláusula 5",
+              "heading": "CLÁUSULA 5 — DA RESCISÃO",
+              "text": "5.1. Qualquer das partes poderá rescindir este contrato, sem justa causa, mediante aviso prévio por escrito de 30 (trinta) dias.\n5.2. O descumprimento de obrigação contratual não sanado em 15 (quinze) dias após notificação autoriza a rescisão imediata pela parte inocente, sem prejuízo de perdas e danos."
+            },
+            {
+              "ref": "Cláusula 6",
+              "heading": "CLÁUSULA 6 — DA LIMITAÇÃO DE RESPONSABILIDADE",
+              "text": "6.1. A responsabilidade total da CONTRATADA por perdas e danos decorrentes deste contrato fica limitada a R$ 300.000,00 (trezentos mil reais).\n6.2. A limitação não se aplica a danos decorrentes de dolo, culpa grave ou violação de confidencialidade."
+            },
+            {
+              "ref": "Cláusula 7",
+              "heading": "CLÁUSULA 7 — DO FORO",
+              "text": "7.1. Fica eleito o foro da Comarca de São Paulo/SP para dirimir quaisquer controvérsias oriundas deste contrato."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "iota",
+      "company_key": "aurora",
+      "supplier": "Iota Software Ltda.",
+      "code": "CT-AUR-009",
+      "title": "Plataforma de RH em nuvem",
+      "start_date": "2026-02-01",
+      "end_date": "2027-01-31",
+      "documents": [
+        {
+          "key": "iota-contrato",
+          "kind": "contrato",
+          "formal_status": "formalizado",
+          "effective_date": "2026-02-01",
+          "title": "Contrato CT-AUR-009 — Plataforma de RH em nuvem",
+          "visibility": "compartilhado",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Cláusula 1",
+              "heading": "CLÁUSULA 1 — DO OBJETO",
+              "text": "1.1. O presente contrato tem por objeto a prestação, pela CONTRATADA, de disponibilização de plataforma de gestão de RH em nuvem (SaaS), conforme especificações do Anexo I."
+            },
+            {
+              "ref": "Cláusula 2",
+              "heading": "CLÁUSULA 2 — DA VIGÊNCIA",
+              "text": "2.1. Este contrato vigorará pelo prazo de 12 (doze) meses, com início em 01/02/2026 e término em 31/01/2027."
+            },
+            {
+              "ref": "Cláusula 3",
+              "heading": "CLÁUSULA 3 — DA RENOVAÇÃO",
+              "text": "3.1. Findo o prazo de vigência, este contrato será renovado automaticamente por períodos sucessivos de 12 (doze) meses, salvo manifestação em contrário de qualquer das partes.\n3.2. A parte que não desejar a renovação deverá notificar a outra, por escrito, com antecedência mínima de 30 (trinta) dias corridos do término da vigência."
+            },
+            {
+              "ref": "Cláusula 4",
+              "heading": "CLÁUSULA 4 — DO PREÇO",
+              "text": "4.1. Pelos serviços, a CONTRATANTE pagará à CONTRATADA o valor mensal de R$ 12.400,00, reajustado anualmente pelo IPCA."
+            },
+            {
+              "ref": "Cláusula 5",
+              "heading": "CLÁUSULA 5 — DA RESCISÃO",
+              "text": "5.1. Qualquer das partes poderá rescindir este contrato, sem justa causa, mediante aviso prévio por escrito de 30 (trinta) dias.\n5.2. O descumprimento de obrigação contratual não sanado em 15 (quinze) dias após notificação autoriza a rescisão imediata pela parte inocente, sem prejuízo de perdas e danos."
+            },
+            {
+              "ref": "Cláusula 6",
+              "heading": "CLÁUSULA 6 — DA LIMITAÇÃO DE RESPONSABILIDADE",
+              "text": "6.1. A responsabilidade total da CONTRATADA por perdas e danos decorrentes deste contrato fica limitada a o valor pago nos últimos 6 (seis) meses.\n6.2. A limitação não se aplica a danos decorrentes de dolo, culpa grave ou violação de confidencialidade."
+            },
+            {
+              "ref": "Cláusula 7",
+              "heading": "CLÁUSULA 7 — DO FORO",
+              "text": "7.1. Fica eleito o foro da Comarca de São Paulo/SP para dirimir quaisquer controvérsias oriundas deste contrato."
+            }
+          ]
+        },
+        {
+          "key": "iota-aditivo-1",
+          "kind": "aditivo",
+          "formal_status": "formalizado",
+          "effective_date": "2026-10-01",
+          "title": "Termo Aditivo nº 1 ao Contrato CT-AUR-009 — Reajuste de preço",
+          "visibility": "compartilhado",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Cláusula Primeira",
+              "heading": "CLÁUSULA PRIMEIRA — DA ALTERAÇÃO",
+              "text": "A Cláusula 4.1 do Contrato CT-AUR-009 passa a vigorar com a seguinte redação: \"4.1. Pelos serviços, a CONTRATANTE pagará à CONTRATADA o valor mensal de R$ 13.900,00, reajustado anualmente pelo IPCA.\""
+            },
+            {
+              "ref": "Cláusula Final",
+              "heading": "CLÁUSULA FINAL — DA VIGÊNCIA DO ADITIVO",
+              "text": "Este Termo Aditivo nº 1 ao Contrato CT-AUR-009 entra em vigor em 01/10/2026. Permanecem inalteradas e em pleno vigor as demais cláusulas do Contrato não modificadas por este instrumento. E, por estarem justas e acordadas, as partes assinam o presente instrumento em 20/09/2026."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "kappa",
+      "company_key": "aurora",
+      "supplier": "Kappa Gráfica e Editora Ltda.",
+      "code": "CT-AUR-010",
+      "title": "Impressos e materiais promocionais",
+      "start_date": "2026-03-01",
+      "end_date": "2027-02-28",
+      "documents": [
+        {
+          "key": "kappa-contrato",
+          "kind": "contrato",
+          "formal_status": "formalizado",
+          "effective_date": "2026-03-01",
+          "title": "Contrato CT-AUR-010 — Impressos e materiais promocionais",
+          "visibility": "compartilhado",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Cláusula 1",
+              "heading": "CLÁUSULA 1 — DO OBJETO",
+              "text": "1.1. O presente contrato tem por objeto a prestação, pela CONTRATADA, de produção de impressos e materiais promocionais, conforme especificações do Anexo I."
+            },
+            {
+              "ref": "Cláusula 2",
+              "heading": "CLÁUSULA 2 — DA VIGÊNCIA",
+              "text": "2.1. Este contrato vigorará pelo prazo de 12 (doze) meses, com início em 01/03/2026 e término em 28/02/2027."
+            },
+            {
+              "ref": "Cláusula 3",
+              "heading": "CLÁUSULA 3 — DA RENOVAÇÃO",
+              "text": "3.1. Findo o prazo de vigência, este contrato será renovado automaticamente por períodos sucessivos de 12 (doze) meses, salvo manifestação em contrário de qualquer das partes.\n3.2. A parte que não desejar a renovação deverá notificar a outra, por escrito, com antecedência mínima de 15 (quinze) dias corridos do término da vigência."
+            },
+            {
+              "ref": "Cláusula 4",
+              "heading": "CLÁUSULA 4 — DO PREÇO",
+              "text": "4.1. Pelos serviços, a CONTRATANTE pagará à CONTRATADA o valor mensal de R$ 9.800,00, reajustado anualmente pelo IPCA."
+            },
+            {
+              "ref": "Cláusula 5",
+              "heading": "CLÁUSULA 5 — DA RESCISÃO",
+              "text": "5.1. Qualquer das partes poderá rescindir este contrato, sem justa causa, mediante aviso prévio por escrito de 15 (quinze) dias.\n5.2. O descumprimento de obrigação contratual não sanado em 15 (quinze) dias após notificação autoriza a rescisão imediata pela parte inocente, sem prejuízo de perdas e danos."
+            },
+            {
+              "ref": "Cláusula 6",
+              "heading": "CLÁUSULA 6 — DA LIMITAÇÃO DE RESPONSABILIDADE",
+              "text": "6.1. A responsabilidade total da CONTRATADA por perdas e danos decorrentes deste contrato fica limitada a o valor do pedido que originou o dano.\n6.2. A limitação não se aplica a danos decorrentes de dolo, culpa grave ou violação de confidencialidade."
+            },
+            {
+              "ref": "Cláusula 7",
+              "heading": "CLÁUSULA 7 — DO FORO",
+              "text": "7.1. Fica eleito o foro da Comarca de São Paulo/SP para dirimir quaisquer controvérsias oriundas deste contrato."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "horizonte-alfa",
+      "company_key": "horizonte",
+      "supplier": "Alfa Logística Ltda.",
+      "code": "CT-HOR-001",
+      "title": "Transporte de materiais de obra",
+      "start_date": "2026-05-01",
+      "end_date": "2027-04-30",
+      "documents": [
+        {
+          "key": "horizonte-alfa-contrato",
+          "kind": "contrato",
+          "formal_status": "formalizado",
+          "effective_date": "2026-05-01",
+          "title": "Contrato CT-HOR-001 — Transporte de materiais de obra",
+          "visibility": "compartilhado",
+          "seed_phase": "inicial",
+          "clauses": [
+            {
+              "ref": "Cláusula 1",
+              "heading": "CLÁUSULA 1 — DO OBJETO",
+              "text": "1.1. O presente contrato tem por objeto a prestação, pela CONTRATADA, de serviços de transporte de materiais de construção, conforme especificações do Anexo I."
+            },
+            {
+              "ref": "Cláusula 2",
+              "heading": "CLÁUSULA 2 — DA VIGÊNCIA",
+              "text": "2.1. Este contrato vigorará pelo prazo de 12 (doze) meses, com início em 01/05/2026 e término em 30/04/2027."
+            },
+            {
+              "ref": "Cláusula 3",
+              "heading": "CLÁUSULA 3 — DA RENOVAÇÃO",
+              "text": "3.1. Findo o prazo de vigência, este contrato será renovado automaticamente por períodos sucessivos de 12 (doze) meses, salvo manifestação em contrário de qualquer das partes.\n3.2. A parte que não desejar a renovação deverá notificar a outra, por escrito, com antecedência mínima de 30 (trinta) dias corridos do término da vigência."
+            },
+            {
+              "ref": "Cláusula 4",
+              "heading": "CLÁUSULA 4 — DO PREÇO",
+              "text": "4.1. Pelos serviços, a CONTRATANTE pagará à CONTRATADA o valor mensal de R$ 61.000,00, reajustado anualmente pelo IPCA."
+            },
+            {
+              "ref": "Cláusula 5",
+              "heading": "CLÁUSULA 5 — DA RESCISÃO",
+              "text": "5.1. Qualquer das partes poderá rescindir este contrato, sem justa causa, mediante aviso prévio por escrito de 30 (trinta) dias.\n5.2. O descumprimento de obrigação contratual não sanado em 15 (quinze) dias após notificação autoriza a rescisão imediata pela parte inocente, sem prejuízo de perdas e danos."
+            },
+            {
+              "ref": "Cláusula 6",
+              "heading": "CLÁUSULA 6 — DA LIMITAÇÃO DE RESPONSABILIDADE",
+              "text": "6.1. A responsabilidade total da CONTRATADA por perdas e danos decorrentes deste contrato fica limitada a o valor total pago nos últimos 12 (doze) meses.\n6.2. A limitação não se aplica a danos decorrentes de dolo, culpa grave ou violação de confidencialidade."
+            },
+            {
+              "ref": "Cláusula 7",
+              "heading": "CLÁUSULA 7 — DO FORO",
+              "text": "7.1. Fica eleito o foro da Comarca de São Paulo/SP para dirimir quaisquer controvérsias oriundas deste contrato."
+            }
+          ]
+        },
+        {
+          "key": "horizonte-alfa-aditivo-1",
+          "kind": "aditivo",
+          "formal_status": "formalizado",
+          "effective_date": "2026-11-15",
+          "title": "Termo Aditivo nº 1 ao Contrato CT-HOR-001 — Prazo de aviso (Construtora Horizonte)",
+          "visibility": "compartilhado",
+          "seed_phase": "demo",
+          "clauses": [
+            {
+              "ref": "Cláusula Primeira",
+              "heading": "CLÁUSULA PRIMEIRA — DA ALTERAÇÃO",
+              "text": "A Cláusula 3.2 do Contrato CT-HOR-001 passa a vigorar com a seguinte redação: \"3.2. A parte que não desejar a renovação deverá notificar a outra, por escrito, com antecedência mínima de 120 (cento e vinte) dias corridos do término da vigência.\""
+            },
+            {
+              "ref": "Cláusula Final",
+              "heading": "CLÁUSULA FINAL — DA VIGÊNCIA DO ADITIVO",
+              "text": "Este Termo Aditivo nº 1 ao Contrato CT-HOR-001 entra em vigor em 15/11/2026. Permanecem inalteradas e em pleno vigor as demais cláusulas do Contrato não modificadas por este instrumento. E, por estarem justas e acordadas, as partes assinam o presente instrumento em 10/11/2026."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "CT-AUR-001": {
+      "renovacao": true,
+      "aviso_dias": 30,
+      "unidade": "corridos",
+      "prazo_limite_aviso": "2027-03-01",
+      "status": "publicavel",
+      "apos_aditivo_demo": {
+        "aviso_dias": 60,
+        "prazo_limite_aviso": "2027-01-30"
+      },
+      "apos_minuta_demo": "inalterado (minuta ignorada)",
+      "apos_aditivo_outra_empresa": "inalterado; revisao_necessaria por aditivo referenciando CT-HOR-001"
+    },
+    "CT-AUR-002": {
+      "renovacao": true,
+      "aviso_dias": 90,
+      "unidade": "corridos",
+      "prazo_limite_aviso": "2027-04-01",
+      "status": "publicavel"
+    },
+    "CT-AUR-003": {
+      "renovacao": false,
+      "aviso_dias": null,
+      "prazo_limite_aviso": null,
+      "status": "publicavel (sem renovação automática; aviso não aplicável)"
+    },
+    "CT-AUR-004": {
+      "renovacao": true,
+      "aviso_dias": 60,
+      "unidade": "uteis",
+      "prazo_limite_aviso": null,
+      "status": "revisao_necessaria (dias úteis)"
+    },
+    "CT-AUR-005": {
+      "renovacao": true,
+      "aviso_dias": 45,
+      "unidade": "corridos",
+      "prazo_limite_aviso": "2027-03-16",
+      "status": "publicavel (cadeia: contrato 30 → aditivo nº 1 45)"
+    },
+    "CT-AUR-006": {
+      "renovacao": true,
+      "aviso_dias": null,
+      "prazo_limite_aviso": null,
+      "status": "revisao_necessaria (Aditivo nº 2 referenciado e ausente)"
+    },
+    "CT-AUR-007": {
+      "renovacao": true,
+      "aviso_dias": 30,
+      "unidade": "corridos",
+      "prazo_limite_aviso": "2027-05-01",
+      "status": "publicavel (minuta de 15 dias ignorada)"
+    },
+    "CT-AUR-008": {
+      "renovacao": null,
+      "aviso_dias": null,
+      "prazo_limite_aviso": null,
+      "status": "revisao_necessaria (cláusula de renovação não localizada)"
+    },
+    "CT-AUR-009": {
+      "renovacao": true,
+      "aviso_dias": 30,
+      "unidade": "corridos",
+      "prazo_limite_aviso": "2027-01-01",
+      "status": "publicavel (aditivo só altera preço)"
+    },
+    "CT-AUR-010": {
+      "renovacao": true,
+      "aviso_dias": 15,
+      "unidade": "corridos",
+      "prazo_limite_aviso": "2027-02-13",
+      "status": "publicavel"
+    },
+    "CT-HOR-001": {
+      "renovacao": true,
+      "aviso_dias": 30,
+      "unidade": "corridos",
+      "prazo_limite_aviso": "2027-03-31",
+      "status": "publicavel",
+      "nota": "O aditivo de 120 dias (demo) pertence a CT-HOR-001; se enviado por engano no contrato CT-AUR-001 não pode ser aplicado."
+    }
+  }
+}

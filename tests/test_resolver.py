@@ -1,0 +1,268 @@
+from datetime import date
+
+from backend.app.analysis import prepare_findings
+from backend.app.extraction import quote_range
+from backend.app.resolver import CATEGORIES, MISSING_CLAUSE, resolve
+
+
+def doc(key, kind, effective_date="2024-01-01", **kwargs):
+    return {
+        "id": key,
+        "contract_id": 1,
+        "company_id": 1,
+        "kind": kind,
+        "formal_status": "formalizado",
+        "effective_date": effective_date,
+        "processing_status": "concluido",
+        "title": f"Documento {key}",
+        **kwargs,
+    }
+
+
+def fact(document_id, category, value, *, verified=True, page=1, clause="Cláusula 5.2", **kwargs):
+    return {
+        "document_id": document_id,
+        "category": category,
+        "value": value,
+        "quote": "Texto literal da cláusula",
+        "page": page,
+        "clause_ref": clause,
+        "quote_verified": verified,
+        **kwargs,
+    }
+
+
+def contract(**kwargs):
+    return {"id": 1, "company_id": 1, "code": "CT-A-001", "end_date": "2025-01-30", **kwargs}
+
+
+def base_facts(notice_unit="corridos"):
+    return [
+        fact("base", "vigencia", {"start_date": "2024-01-01", "end_date": "2025-01-30"}),
+        fact("base", "renovacao", {"auto_renewal": True, "renewal_period_months": 12}),
+        fact("base", "aviso_nao_renovacao", {
+            "notice_days": 30, "unit": notice_unit, "reference": "antes do término"
+        }),
+        fact("base", "rescisao", {"summary": "Rescisão mediante aviso", "notice_days": 30}),
+        fact("base", "limitacao_responsabilidade", {"summary": "Limitada", "cap": "valor anual"}),
+    ]
+
+
+def resolve_all(documents, facts, links=None, **contract_kwargs):
+    return resolve(contract(**contract_kwargs), documents, facts, links or [])
+
+
+def test_base_notice_30_days_and_deadline_are_resolved():
+    result = resolve_all([doc("base", "contrato")], base_facts())
+    assert result["aviso_nao_renovacao"].value["notice_days"] == 30
+    assert result["aviso_nao_renovacao"].calculation == {
+        "data_base": "2025-01-30",
+        "antecedencia": 30,
+        "unidade": "corridos",
+        "resultado": "2024-12-31",
+        "evidence_ids": ["base:1:Cláusula 5.2"],
+    }
+
+
+def test_formal_amendment_overrides_base_independent_of_upload_order():
+    amendment = doc("aditivo-1", "aditivo", "2024-06-01", amendment_number=1)
+    facts = base_facts() + [
+        fact("aditivo-1", "aviso_nao_renovacao", {"notice_days": 60, "unit": "corridos"})
+    ]
+    result = resolve_all([amendment, doc("base", "contrato")], facts)
+    rule = result["aviso_nao_renovacao"]
+    assert rule.value["notice_days"] == 60
+    assert [e["document_id"] for e in rule.evidence] == ["aditivo-1", "base"]
+    assert rule.calculation["resultado"] == "2024-12-01"
+
+
+def test_minuta_is_ignored():
+    draft = doc("draft", "aditivo", "2024-07-01", formal_status="minuta")
+    result = resolve_all([doc("base", "contrato"), draft], base_facts() + [
+        fact("draft", "aviso_nao_renovacao", {"notice_days": 90, "unit": "corridos"})
+    ])
+    assert result["aviso_nao_renovacao"].value["notice_days"] == 30
+    assert result["aviso_nao_renovacao"].ignored == [{
+        "document_id": "draft", "reason": "minuta/proposta não formalizada"
+    }]
+
+
+def test_other_contract_aditivo_is_ignored_and_requires_review():
+    amendment = doc("foreign", "aditivo", "2024-06-01")
+    result = resolve_all(
+        [doc("base", "contrato"), amendment],
+        base_facts() + [fact("foreign", "aviso_nao_renovacao", {"notice_days": 60, "unit": "corridos"})],
+        [{"document_id": "foreign", "target_contract_code": "CT-OTHER"}],
+    )
+    rule = result["aviso_nao_renovacao"]
+    assert rule.value["notice_days"] == 30
+    assert rule.status == "revisao_necessaria"
+    assert "aditivo referencia outro contrato (CT-OTHER)" in rule.gap_reason
+    assert rule.ignored[0]["document_id"] == "foreign"
+
+
+def test_missing_referenced_amendment_requires_review():
+    base = doc(
+        "base", "contrato",
+        documents_referenced=["Contrato CT-AUR-001", "Anexo I", "Termo Aditivo nº 2"],
+    )
+    facts = base_facts()
+    facts[2] = fact("base", "aviso_nao_renovacao", {
+        "dias": None, "unidade": None, "marco": None, "remete_a": "Termo Aditivo nº 2"
+    })
+    result = resolve_all([base], facts)
+    assert result["aviso_nao_renovacao"].status == "revisao_necessaria"
+    assert result["aviso_nao_renovacao"].gap_reason == (
+        "Prazo remetido a Termo Aditivo nº 2, documento não encontrado entre os formalizados"
+    )
+    assert result["renovacao"].status == "aguardando_revisao"
+
+
+def test_remete_a_alone_triggers_missing_amendment_review():
+    facts = base_facts()
+    facts[2] = fact("base", "aviso_nao_renovacao", {
+        "dias": None, "unidade": None, "marco": None, "remete_a": "Aditivo nº 2"
+    })
+    result = resolve_all([doc("base", "contrato")], facts)
+    assert result["aviso_nao_renovacao"].gap_reason == (
+        "Prazo remetido a Aditivo nº 2, documento não encontrado entre os formalizados"
+    )
+
+
+def test_foreign_contract_amendment_does_not_satisfy_referenced_number():
+    base = doc("base", "contrato", documents_referenced=["Termo Aditivo nº 2"])
+    amendment = doc("foreign", "aditivo", "2024-06-01", amendment_number=2)
+    facts = base_facts()
+    facts[2] = fact("base", "aviso_nao_renovacao", {
+        "dias": None, "unidade": None, "marco": None, "remete_a": "Termo Aditivo nº 2"
+    })
+    result = resolve_all(
+        [base, amendment], facts,
+        [{"document_id": "foreign", "target_contract_code": "CT-OTHER"}],
+    )
+    assert result["aviso_nao_renovacao"].gap_reason == (
+        "Prazo remetido a Termo Aditivo nº 2, documento não encontrado entre os formalizados"
+    )
+
+
+def test_null_amendment_effective_date_does_not_apply():
+    amendment = doc("aditivo", "aditivo", None, amendment_number=1)
+    result = resolve_all(
+        [doc("base", "contrato"), amendment],
+        base_facts() + [fact("aditivo", "aviso_nao_renovacao", {"notice_days": 60, "unit": "corridos"})],
+    )
+    assert result["aviso_nao_renovacao"].value["notice_days"] == 30
+    assert result["aviso_nao_renovacao"].status == "revisao_necessaria"
+    assert "sem data de vigência" in result["aviso_nao_renovacao"].gap_reason
+
+
+def test_same_date_amendment_conflict_requires_review():
+    docs = [doc("base", "contrato"), doc("a1", "aditivo", "2024-06-01"),
+            doc("a2", "aditivo", "2024-06-01")]
+    facts = base_facts() + [
+        fact("a1", "aviso_nao_renovacao", {"notice_days": 60, "unit": "corridos"}),
+        fact("a2", "aviso_nao_renovacao", {"notice_days": 90, "unit": "corridos"}),
+    ]
+    rule = resolve_all(docs, facts)["aviso_nao_renovacao"]
+    assert rule.status == "revisao_necessaria"
+    assert "Conflito entre aditivos" in rule.gap_reason
+
+
+def test_missing_clause_is_a_review_gap():
+    result = resolve_all([doc("base", "contrato")], [])
+    rule = result["rescisao"]
+    assert rule.status == "revisao_necessaria"
+    assert rule.gap_reason == MISSING_CLAUSE
+    assert all(category in result for category in CATEGORIES)
+
+
+def test_business_day_notice_does_not_calculate():
+    result = resolve_all([doc("base", "contrato")], base_facts("uteis"))
+    rule = result["aviso_nao_renovacao"]
+    assert rule.calculation is None
+    assert rule.status == "revisao_necessaria"
+    assert rule.gap_reason == "dias úteis exigem revisão manual"
+
+
+def test_unverified_quote_forces_review():
+    facts = base_facts()
+    facts[1] = fact("base", "renovacao", {"auto_renewal": True}, verified=False)
+    result = resolve_all([doc("base", "contrato")], facts)
+    assert result["renovacao"].status == "revisao_necessaria"
+    assert "não foi localizado" in result["renovacao"].gap_reason
+
+
+def test_stale_run_does_not_write_findings():
+    resolved = resolve_all([doc("base", "contrato")], base_facts())
+    outcome = prepare_findings(2, 3, resolved, {})
+    assert outcome == {"superseded": True, "findings": []}
+
+
+def test_identical_rerun_links_publication_without_pending_finding():
+    resolved = resolve_all([doc("base", "contrato")], base_facts())
+    rule = resolved["aviso_nao_renovacao"]
+    publication = {
+        "id": 42,
+        "value_json": rule.value,
+        "evidence_json": rule.evidence,
+    }
+    outcome = prepare_findings(3, 3, resolved, {"aviso_nao_renovacao": publication})
+    finding = next(x for x in outcome["findings"] if x["category"] == "aviso_nao_renovacao")
+    assert finding["status"] == "revisado"
+    assert finding["publication_id"] == 42
+
+
+def test_pt_br_value_keys_and_resolved_term_date_drive_deadline():
+    facts = [
+        fact("base", "vigencia", {
+            "data_inicio": "2024-01-01", "data_termino": "2025-02-28", "prazo_meses": 14
+        }),
+        fact("base", "renovacao", {
+            "renovacao_automatica": True, "periodo_renovacao_meses": 12
+        }),
+        fact("base", "aviso_nao_renovacao", {
+            "dias": 15, "unidade": "corridos", "marco": "antes do término", "remete_a": None
+        }),
+    ]
+    result = resolve_all([doc("base", "contrato")], facts, end_date="2025-01-01")
+    assert result["aviso_nao_renovacao"].calculation["data_base"] == "2025-02-28"
+    assert result["aviso_nao_renovacao"].calculation["resultado"] == "2025-02-13"
+    assert result["renovacao"].value["renovacao_automatica"] is True
+
+
+def test_no_automatic_renewal_with_not_applicable_notice_is_valid():
+    facts = [
+        fact("base", "renovacao", {
+            "renovacao_automatica": False, "periodo_renovacao_meses": None
+        }),
+        fact("base", "aviso_nao_renovacao", {
+            "dias": None, "unidade": None,
+            "marco": "não aplicável: contrato sem renovação automática", "remete_a": None
+        }),
+    ]
+    result = resolve_all([doc("base", "contrato")], facts)
+    assert result["aviso_nao_renovacao"].status == "aguardando_revisao"
+    assert result["aviso_nao_renovacao"].gap_reason is None
+    assert result["aviso_nao_renovacao"].calculation is None
+
+
+def test_formalization_mismatch_is_not_applied_and_requires_review():
+    amendment = doc(
+        "unsigned", "aditivo", "2024-06-01",
+        extraction_warning="Divergência entre cadastro e conteúdo do documento.",
+    )
+    facts = base_facts() + [
+        fact("unsigned", "aviso_nao_renovacao", {"dias": 90, "unidade": "corridos"})
+    ]
+    result = resolve_all([doc("base", "contrato"), amendment], facts)
+    rule = result["aviso_nao_renovacao"]
+    assert rule.value["notice_days"] == 30
+    assert rule.status == "revisao_necessaria"
+    assert rule.ignored[0]["reason"] == amendment["extraction_warning"]
+
+
+def test_quote_range_finds_accent_insensitive_text_with_collapsed_whitespace():
+    text = "Prazo para aviso prévio\nserá de trinta dias."
+    assert quote_range(text, "aviso previo será  de trinta dias.") == {
+        "start": 11, "end": 44, "quote": "aviso previo será  de trinta dias."
+    }

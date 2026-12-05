@@ -1,0 +1,196 @@
+import logging
+import io
+import os
+import threading
+import time
+from datetime import datetime, timezone
+
+from pypdf import PdfReader
+from sqlalchemy import func
+
+from .analysis import prepare_findings
+from .db import SessionLocal
+from .extraction import extract_and_save
+from .models import (
+    AnalysisRun,
+    AmendmentLink,
+    Contract,
+    Document,
+    DocumentFact,
+    Finding,
+    Publication,
+)
+from .resolver import resolve
+from .storage import storage_backend
+
+logger = logging.getLogger(__name__)
+_thread = None
+_stop = threading.Event()
+
+
+def _analyze_contract(db, contract, model_id=None, usage=None):
+    started = time.monotonic()
+    latest_seq = db.query(func.max(AnalysisRun.seq)).filter_by(contract_id=contract.id).scalar() or 0
+    run = AnalysisRun(
+        contract_id=contract.id,
+        seq=latest_seq + 1,
+        status="processando",
+        started_at=datetime.now(timezone.utc),
+        model_id=model_id or os.getenv(
+            "BEDROCK_MODEL_ID", "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+        ),
+        input_tokens=(usage or {}).get("inputTokens"),
+        output_tokens=(usage or {}).get("outputTokens"),
+    )
+    db.add(run)
+    db.flush()
+    documents = db.query(Document).filter_by(contract_id=contract.id).all()
+    facts = db.query(DocumentFact).join(Document).filter(Document.contract_id == contract.id).all()
+    links = (
+        db.query(AmendmentLink).join(Document).filter(Document.contract_id == contract.id).all()
+    )
+    resolved = resolve(contract, documents, facts, links)
+    publications = {}
+    for publication in db.query(Publication).filter_by(contract_id=contract.id, status="publicado"):
+        publications[publication.category] = {
+            "id": publication.id,
+            "value_json": publication.value_json,
+            "evidence_json": publication.evidence_json,
+        }
+    current_seq = db.query(func.max(AnalysisRun.seq)).filter_by(contract_id=contract.id).scalar()
+    outcome = prepare_findings(run.seq, current_seq, resolved, publications)
+    run.status = "concluido"
+    run.finished_at = datetime.now(timezone.utc)
+    run.context_snapshot_json = {
+        "superseded": outcome["superseded"],
+        "resolved": {category: rule.to_dict() for category, rule in resolved.items()},
+    }
+    run.duration_ms = int((time.monotonic() - started) * 1000)
+    for item in outcome["findings"]:
+        db.add(Finding(
+            contract_id=contract.id,
+            run_id=run.id,
+            category=item["category"],
+            value_json=item["value_json"],
+            status=item["status"],
+            gap_reason=item["gap_reason"],
+            evidence_json=item["evidence_json"],
+            ignored_json=item["ignored_json"],
+            calculation_json=item["calculation_json"],
+            linked_publication_id=item["publication_id"],
+        ))
+    db.commit()
+
+
+def process_document(document_id):
+    db = SessionLocal()
+    try:
+        document = (
+            db.query(Document).filter_by(id=document_id).with_for_update(skip_locked=True).first()
+        )
+        if not document or document.processing_status not in ("pendente", "processando"):
+            return
+        document.processing_status = "processando"
+        document.processing_error = None
+        db.commit()
+        content = storage_backend().get(document.storage_key)
+        reader = PdfReader(io.BytesIO(content))
+        pages = [page.extract_text() or "" for page in reader.pages]
+        if len(pages) > 50 or len(content) > 10 * 1024 * 1024:
+            raise ValueError("PDF acima do limite de tamanho ou páginas.")
+        if sum(len(text.strip()) for text in pages) < 200:
+            raise ValueError("PDF sem texto selecionável — envie um PDF com texto ou cadastre manualmente")
+        model_id, usage = extract_and_save(db, document, pages)
+        document.pages = len(pages)
+        document.processing_status = "concluido"
+        db.commit()
+        contract = db.query(Contract).filter_by(id=document.contract_id).first()
+        if contract:
+            _analyze_contract(db, contract, model_id, usage)
+    except Exception as exc:
+        db.rollback()
+        failed = db.query(Document).filter_by(id=document_id).first()
+        if failed:
+            failed.processing_status = "erro"
+            failed.processing_error = str(exc)
+            db.commit()
+        logger.exception("Falha ao processar documento %s", document_id)
+    finally:
+        db.close()
+
+
+def requeue_stale():
+    db = SessionLocal()
+    try:
+        db.query(Document).filter_by(processing_status="processando").update(
+            {"processing_status": "pendente"}, synchronize_session=False
+        )
+        db.query(AnalysisRun).filter_by(status="processando").update(
+            {"status": "pendente"}, synchronize_session=False
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
+def worker_loop(interval=2):
+    requeue_stale()
+    while not _stop.is_set():
+        db = SessionLocal()
+        try:
+            document = (
+                db.query(Document).filter_by(processing_status="pendente")
+                .with_for_update(skip_locked=True).order_by(Document.uploaded_at).first()
+            )
+            document_id = document.id if document else None
+            if document:
+                document.processing_status = "processando"
+                db.commit()
+            pending_run = None
+            if not document_id:
+                run = db.query(AnalysisRun).filter_by(status="pendente").order_by(
+                    AnalysisRun.started_at
+                ).first()
+                if run:
+                    pending_run = (run.id, run.contract_id)
+        finally:
+            db.close()
+        if document_id:
+            process_document(document_id)
+        elif pending_run:
+            db = SessionLocal()
+            try:
+                stale_ids = [
+                    row.id for row in db.query(AnalysisRun).filter_by(
+                        contract_id=pending_run[1], status="pendente"
+                    ).all()
+                ]
+                db.query(AnalysisRun).filter(AnalysisRun.id.in_(stale_ids)).update(
+                    {"status": "superseded", "finished_at": datetime.now(timezone.utc)},
+                    synchronize_session=False,
+                )
+                contract = db.query(Contract).filter_by(id=pending_run[1]).first()
+                if contract:
+                    _analyze_contract(db, contract)
+                else:
+                    db.commit()
+            except Exception:
+                db.rollback()
+                logger.exception("Falha ao reprocessar análise %s", pending_run[0])
+            finally:
+                db.close()
+        else:
+            _stop.wait(interval)
+
+
+def start_worker():
+    global _thread
+    if _thread and _thread.is_alive():
+        return
+    _stop.clear()
+    _thread = threading.Thread(target=worker_loop, name="klauz-worker", daemon=True)
+    _thread.start()
+
+
+def stop_worker():
+    _stop.set()

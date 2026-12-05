@@ -1,0 +1,37 @@
+{
+  "name": "registrar_fatos",
+  "description": "Registra os fatos contratuais explicitamente escritos em um documento, com citação literal.",
+  "input_schema": {
+    "type": "object",
+    "required": ["documento", "fatos", "documentos_referenciados"],
+    "properties": {
+      "documento": {
+        "type": "object",
+        "required": ["tipo", "formalizado"],
+        "properties": {
+          "tipo": {"type": "string", "enum": ["contrato", "aditivo", "minuta"]},
+          "numero_aditivo": {"type": ["integer", "null"]},
+          "contrato_referenciado": {"type": ["string", "null"]},
+          "data_vigencia": {"type": ["string", "null"], "description": "YYYY-MM-DD"},
+          "clausulas_alteradas": {"type": "array", "items": {"type": "string"}},
+          "formalizado": {"type": "boolean"}
+        }
+      },
+      "fatos": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["categoria", "valor", "trecho", "pagina", "clausula"],
+          "properties": {
+            "categoria": {"type": "string", "enum": ["vigencia", "renovacao", "aviso_nao_renovacao", "rescisao", "limitacao_responsabilidade"]},
+            "valor": {"type": "object"},
+            "trecho": {"type": "string"},
+            "pagina": {"type": "integer"},
+            "clausula": {"type": "string"}
+          }
+        }
+      },
+      "documentos_referenciados": {"type": "array", "items": {"type": "string"}}
+    }
+  }
+}

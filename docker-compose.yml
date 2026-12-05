@@ -1,0 +1,60 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://klauz:${POSTGRES_PASSWORD:-klauz-local}@db:5432/klauz
+      JWT_SECRET: ${JWT_SECRET:-development-only-change-before-deploy}
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-us.anthropic.claude-sonnet-4-5-20250929-v1:0}
+      EXTRACT_PROMPT_VERSION: ${EXTRACT_PROMPT_VERSION:-v1}
+      S3_BUCKET: ${S3_BUCKET:-}
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      AWS_SESSION_TOKEN:
+      LOCAL_STORAGE_DIR: /app/storage
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - app_storage:/app/storage
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: klauz
+      POSTGRES_USER: klauz
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-klauz-local}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U klauz -d klauz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["prod"]
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      DOMAIN: ${DOMAIN:?Defina DOMAIN para o perfil prod}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+volumes:
+  app_storage:
+  postgres_data:
+  caddy_data:
+  caddy_config:
