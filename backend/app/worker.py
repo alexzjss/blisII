@@ -133,7 +133,7 @@ def _audit_processing(db, document):
         data["alerta_seguranca"] = security_alert
     db.add(AuditEvent(
         entity="document", entity_id=document.id, action="processamento", actor_id=None,
-        data_json=data,
+        data_json=data, created_at=datetime.now(timezone.utc),
     ))
 
 

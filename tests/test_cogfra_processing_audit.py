@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +20,14 @@ def test_worker_processing_outcome_is_audited(recursos_env, monkeypatch, status)
 
     success = status == "concluido"
     alert = "Possível instrução maliciosa no documento"
+    processing_time = datetime(2027, 1, 30, 12, 30, 45, 123456, tzinfo=timezone.utc)
+
+    class ProcessingClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return processing_time.astimezone(tz) if tz else processing_time.replace(tzinfo=None)
+
+    monkeypatch.setattr(worker, "datetime", ProcessingClock)
     monkeypatch.setattr(worker, "SessionLocal", sessionmaker(bind=db.get_bind(), autoflush=False))
     monkeypatch.setattr(
         worker, "storage_backend", lambda: SimpleNamespace(get=lambda key: b"PDF sintetico")
@@ -47,6 +56,7 @@ def test_worker_processing_outcome_is_audited(recursos_env, monkeypatch, status)
         entity="document", entity_id=document.id, action="processamento"
     ).one()
     assert event.actor_id is None
+    assert event.created_at.replace(tzinfo=timezone.utc) == processing_time
     expected = {
         "contract_id": document.contract_id, "status": status, "facts": int(success), "ocr": success,
     }
