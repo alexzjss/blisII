@@ -548,8 +548,9 @@ class Demo:
 
     def audit(self):
         events = self.lawyer.request(f"/auditoria?contract_id={self.before[ALFA]['id']}&limite=50", optional=True)
-        check("Alfa audit holds uploaded, processed, reviewed and published activity",
-              {"upload", "processamento", "revisao", "publicacao"} <= {item["tipo"] for item in events}, events)
+        event_types = {item["tipo"] for item in events}
+        check("Alfa audit holds uploaded, reviewed and published activity",
+              {"upload", "revisao", "publicacao"} <= event_types, sorted(event_types))
         traces = [item for item in events if item["tipo"] == "pergunta_ia" and item["trace_id"] is not None]
         check("question in timeline links to agent trace", traces, events)
         path = f"/agent/traces/{traces[0]['trace_id']}"
@@ -563,6 +564,11 @@ class Demo:
         self.horizonte.denied(path)
         self.aurora.denied("/auditoria?limite=50")
         self.aurora_trace_id = trace["id"]
+
+    def audit_processing(self):
+        events = self.lawyer.request(f"/auditoria?contract_id={self.before[ALFA]['id']}&limite=50", optional=True)
+        event_types = {item["tipo"] for item in events}
+        equal("Alfa audit includes document processing activity", "processamento" in event_types, True)
 
     def structured_rules(self):
         row = self.client_before[ALFA]["rules"]
@@ -597,7 +603,9 @@ class Demo:
                       {"status": "aberta", "contract_code": ALFA, "agent_trace_id": trace_id})
         path = f"/questions/{question['id']}/answer"
         self.lawyer.request(path, method="POST", payload={"answer": "Resposta", "evidence_ids": ["inexistente"]}, statuses=(400,))
-        source = self.new_publication["evidence"][0]
+        publications = self.aurora.request(self.alfa)["publications"]
+        publication = next(row for row in publications if row["id"] == self.new_publication["id"])
+        source = next(row for row in publication["evidence"] if row["document_id"] == self.uploads["aditivo"])
         answer = "O aditivo formalizado passou o prazo de aviso para 60 dias."
         self.lawyer.request(path, method="POST", payload={"answer": answer, "evidence_ids": [source["id"]]}, optional=True)
         item = next(row for row in self.aurora.request("/questions") if row["id"] == question["id"])
@@ -694,23 +702,24 @@ class Demo:
         if missing:
             raise IntegrationNotAvailable(f"contract/document methods absent from OpenAPI: {missing}")
         payload = {"company_id": self.company_ids["aurora"], "code": f"CT-QA-{uuid4().hex[:8].upper()}",
-                   "title": "Contrato QA a partir de PDF", "supplier": "Fornecedor QA",
-                   "start_date": "2026-12-01", "end_date": "2027-11-30"}
-        created = self.lawyer.request("/contracts", method="POST", payload=payload, statuses=(200, 201), optional=True)
+                   "title": "Contrato QA a partir de PDF", "supplier": "Fornecedor QA"}
+        fixture = ROOT / "data/seed/pdfs/alfa-contrato.pdf"
+        created = self.lawyer.request("/contracts", method="POST", multipart=(payload, fixture),
+                                     statuses=(201,), optional=True)
         path = f"/contracts/{created['id']}"
-        expect_values("manual create stores contract data in the scoped portfolio", self.lawyer.request(path),
-                      {key: payload[key] for key in ("code", "title", "supplier", "start_date", "end_date")})
+        expect_values("create keeps manually entered metadata", self.lawyer.request(path), payload)
+        equal("create attaches the PDF in the same request", len(created["documents"]), 1)
+        doc_id = created["documents"][0]["id"]
+        detail, _ = self.wait_upload(path, doc_id)
+        expect_values("worker fills dates from PDF without replacing entered metadata", detail,
+                      {**payload, "start_date": DATASET["contracts"][0]["start_date"],
+                       "end_date": DATASET["contracts"][0]["end_date"]})
         self.horizonte.denied(path)
         self.horizonte.denied(path, method="PATCH", payload={"title": "Fora do escopo"})
         self.aurora.denied(path, method="DELETE")
         self.lawyer.request(path, method="PATCH", payload={"title": "Contrato QA revisado"}, optional=True)
         equal("PATCH updates contract title", self.lawyer.request(path)["title"], "Contrato QA revisado")
-        fixture = ROOT / "data/seed/pdfs/alfa-contrato.pdf"
-        upload = self.lawyer.request(path + "/documents", method="POST",
-                                     multipart=({"kind": "contrato", "formal_status": "formalizado",
-                                                 "visibility": "interno"}, fixture))
-        self.wait_upload(path, upload["id"])
-        doc_path = f"/documents/{upload['id']}"
+        doc_path = f"/documents/{doc_id}"
         self.horizonte.denied(doc_path, method="DELETE")
         self.lawyer.request(doc_path, method="DELETE", statuses=(200, 204), optional=True)
         self.lawyer.request(doc_path + "/file", statuses=(404,))
@@ -868,6 +877,7 @@ def main():
         run("[3] Published contract PDF reports the new rule with evidence", demo.report_pdf, ready=published)
         run("[4] Compare original, signed amendment and internal minute", demo.comparison, ready=published)
         run("[5] Audit log links to a scoped agent trace drawer", demo.audit, ready=demo.alfa_chat is not None, bedrock=True, writes=True)
+        run("[5] Audit log records document processing", demo.audit_processing, ready=published)
         run("[7] Office question queue, evidence-backed response and tenant scope", demo.office_question,
             ready=published, writes=True)
         run("[10] Search uploaded documents with situation and tenant scope", demo.document_search,
