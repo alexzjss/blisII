@@ -4,7 +4,7 @@ export class ApiError extends Error {
   }
 }
 
-async function apiResponse(path: string, init: RequestInit = {}): Promise<Response> {
+export async function apiResponse(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
   const response = await fetch(`/api${path}`, { ...init, headers, credentials: "same-origin" });

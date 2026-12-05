@@ -48,8 +48,8 @@ export default function QualityPage({ user }: { user: User }) {
 function QualityTable({ title, items }: { title: string; items?: QualityItem[] }) {
   if (!items?.length) return null;
   return <details className="extension-details"><summary>{title} <span className="badge badge-blue">{items.length} itens</span></summary>
-    <div className="table-wrap"><table className="quality-table"><thead><tr><th>Contrato / teste</th><th>Esperado</th><th>Obtido</th><th>Resultado</th></tr></thead>
-      <tbody>{items.map((item, index) => <tr key={index}><td><strong>{item.contrato || "—"}</strong><br />{item.pergunta || (item.campo && labelCategories(item.campo))}</td><td>{readable(item.esperado)}</td><td>{readable(item.obtido ?? item.resposta)}{item.verificacao && <div className="doc-subtitle">Verificação: {item.verificacao}</div>}</td><td><span className={`badge ${item.ok === undefined ? "badge-gray" : item.ok ? "badge-green" : "badge-red"}`}>{item.ok === undefined ? "—" : item.ok ? "Correto" : "Divergente"}</span></td></tr>)}</tbody>
+    <div className="table-wrap"><table className="quality-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">Contrato / teste</th><th role="columnheader">Esperado</th><th role="columnheader">Obtido</th><th role="columnheader">Resultado</th></tr></thead>
+      <tbody role="rowgroup">{items.map((item, index) => <tr key={index} role="row"><td role="cell"><strong>{item.contrato || "—"}</strong><br />{item.pergunta || (item.campo && labelCategories(item.campo))}</td><td role="cell" data-label="Esperado">{readable(item.esperado)}</td><td role="cell" data-label="Obtido">{readable(item.obtido ?? item.resposta)}{item.verificacao && <div className="doc-subtitle">Verificação: {item.verificacao}</div>}</td><td role="cell" data-label="Resultado"><span className={`badge ${item.ok === undefined ? "badge-gray" : item.ok ? "badge-green" : "badge-red"}`}>{item.ok === undefined ? "—" : item.ok ? "Correto" : "Divergente"}</span></td></tr>)}</tbody>
     </table></div>
   </details>;
 }
