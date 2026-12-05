@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, StrictBool, StringConstraints, model_vali
 from sqlalchemy.orm import Session
 
 from . import extraction
-from .classification_cache import cache_upload, load_upload
+from .classification_cache import AmbiguousFilenameError, cache_upload, load_upload
 from .db import get_db
 from .document_upload import MAX_PDF_BYTES, enqueue_upload, validate_pdf_format
 from .models import Company, Contract, Supplier, User
@@ -42,6 +42,7 @@ class NewContract(BaseModel):
 
 class Confirmation(BaseModel):
     sha256: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
+    arquivo: str | None = None
     contrato_id: int | None = None
     novo_contrato: NewContract | None = None
     tipo: Literal["contrato", "aditivo", "minuta"]
@@ -257,7 +258,12 @@ def confirm_documents(
             contract = get_contract(db, user, item.contrato_id)
         else:
             company = visible_company(db, user, item.novo_contrato.company_id)
-        cached = load_upload(user.id, item.sha256)
+        try:
+            cached = load_upload(user.id, item.sha256, item.arquivo)
+        except AmbiguousFilenameError as exc:
+            raise HTTPException(
+                status_code=409, detail="Informe o campo arquivo para diferenciar PDFs idênticos."
+            ) from exc
         if cached is None:
             raise HTTPException(status_code=404, detail="Classificação expirada ou não encontrada.")
         prepared.append((item, contract, company, cached))

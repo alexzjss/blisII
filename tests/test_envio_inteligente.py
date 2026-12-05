@@ -318,3 +318,29 @@ def test_worker_preserves_informed_amendment_date(demo, contracts, monkeypatch,
         assert document.processing_status == "concluido"
         assert document.effective_date == expected_date
         assert db.query(AmendmentLink).filter_by(document_id=document_id).one().effective_date == expected_date
+
+
+def test_confirmation_preserves_distinct_filenames_for_identical_pdfs(demo, contracts, monkeypatch):
+    api, factory, _, _, lawyer, *_ = demo
+    local, _ = contracts
+    stub_bedrock(monkeypatch)
+    _, content = demo_pdf("alfa-minuta-90.pdf")
+    first, = classify(api, lawyer, ("primeira.pdf", content)).raise_for_status().json()
+    second, = classify(api, lawyer, ("segunda.pdf", content)).raise_for_status().json()
+    assert second["sha256"] == first["sha256"]
+    item = {"sha256": first["sha256"], "contrato_id": local.id, "tipo": "minuta",
+            "formalizado": False, "visibilidade": "interno"}
+    path = "/api/documents/confirmar"
+    assert api.post(path, headers=auth(lawyer), json={"itens": [item]}).status_code == 409
+    assert api.post(path, headers=auth(lawyer), json={"itens": [
+        {**item, "arquivo": "inexistente.pdf"},
+    ]}).status_code == 404
+
+    selected = [second["arquivo"], first["arquivo"]]
+    response = api.post(path, headers=auth(lawyer), json={"itens": [
+        {**item, "arquivo": filename} for filename in selected
+    ]})
+
+    with factory() as db:
+        uploaded = [db.get(Document, result["document_id"]) for result in response.raise_for_status().json()]
+        assert [doc.filename for doc in uploaded] == selected
