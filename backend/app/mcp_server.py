@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import contextvars
 import json
 from typing import Any
@@ -167,7 +168,20 @@ class _MCPAuthASGI:
                 pass
 
 
-def mount_mcp_server(api: FastAPI) -> FastMCP:
+class MCPMount:
+    def __init__(self, mcp: FastMCP, auth_wrapper: _MCPAuthASGI):
+        self.mcp = mcp
+        self.auth_wrapper = auth_wrapper
+
+    @asynccontextmanager
+    async def run_lifespan(self):
+        self.mcp._session_manager = None
+        self.auth_wrapper.inner_app = self.mcp.streamable_http_app()
+        async with self.mcp.session_manager.run():
+            yield
+
+
+def mount_mcp_server(api: FastAPI) -> MCPMount:
     mcp = FastMCP(
         name="Klauz",
         instructions=(
@@ -231,4 +245,4 @@ def mount_mcp_server(api: FastAPI) -> FastMCP:
     methods = ["GET", "POST", "DELETE", "OPTIONS"]
     api.router.routes.append(Route("/mcp", endpoint=wrapped, methods=methods))
     api.router.routes.append(Route("/mcp/", endpoint=wrapped, methods=methods))
-    return mcp
+    return MCPMount(mcp, wrapped)

@@ -72,7 +72,7 @@ def create_app(start_worker=True, initialize_db=True):
 
             run_worker()
         try:
-            async with mcp_holder["mcp"].session_manager.run():
+            async with mcp_holder["mcp"].run_lifespan():
                 yield
         finally:
             from .worker import stop_worker
