@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
-from . import agent
+from . import agent, routes_recursos
 from .db import create_tables, get_db
 from .extraction import quote_range
 from .models import (
@@ -488,49 +488,7 @@ def create_app(start_worker=True, initialize_db=True):
             raise HTTPException(status_code=400, detail="Escreva uma pergunta.")
         return agent.ask_agent(db, user, question, int(contract_id) if contract_id else None)
 
-    @api.get("/api/questions")
-    def questions(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-        company_ids = assigned_company_ids(db, user)
-        rows = db.query(Question).filter(Question.company_id.in_(company_ids)).order_by(
-            Question.id.desc()
-        ).all()
-        return [{"id": q.id, "contract_id": q.contract_id, "text": q.text, "status": q.status,
-                 "answer": q.answer, "from_chat": q.from_chat} for q in rows]
-
-    @api.post("/api/questions")
-    def create_question(payload: dict, db: Session = Depends(get_db),
-                        user: User = Depends(get_current_user)):
-        contract_id = payload.get("contract_id")
-        contract = get_contract(db, user, int(contract_id)) if contract_id else None
-        company_id = contract.company_id if contract else (
-            user.company_id if user.role == "cliente" else None
-        )
-        if not company_id:
-            raise HTTPException(status_code=400, detail="Selecione um contrato para a dúvida.")
-        question_text = str(payload.get("text", "")).strip()
-        if not question_text:
-            raise HTTPException(status_code=400, detail="Escreva sua dúvida.")
-        question = Question(company_id=company_id, contract_id=contract_id,
-                            author_id=user.id, text=question_text,
-                            from_chat=bool(payload.get("from_chat")),
-                            chat_context_json=payload.get("chat_context"))
-        db.add(question)
-        db.commit()
-        db.refresh(question)
-        return {"id": question.id, "status": question.status}
-
-    @api.post("/api/questions/{question_id}/answer")
-    def answer_question(question_id: int, payload: dict, db: Session = Depends(get_db),
-                        user: User = Depends(require_role("advogado"))):
-        question = db.query(Question).filter_by(id=question_id).first()
-        if not question or question.company_id not in assigned_company_ids(db, user):
-            raise HTTPException(status_code=404, detail="Recurso não encontrado.")
-        question.answer = str(payload.get("answer", "")).strip()
-        question.answered_by = user.id
-        question.answered_at = datetime.now(timezone.utc)
-        question.status = "respondida"
-        db.commit()
-        return {"id": question.id, "status": question.status}
+    api.include_router(routes_recursos.router)
 
     @api.get("/api/contracts/{contract_id}/history")
     def contract_history(contract_id: int, db: Session = Depends(get_db),

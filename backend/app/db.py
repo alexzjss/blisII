@@ -38,3 +38,18 @@ def create_tables(target_engine=None):
             connection.execute(text(
                 f"ALTER TABLE documents ADD COLUMN ocr BOOLEAN NOT NULL DEFAULT {default}"
             ))
+    q_columns = {column["name"] for column in inspect(target_engine).get_columns("questions")}
+    with target_engine.begin() as connection:
+        if "evidence_json" not in q_columns:
+            connection.execute(text(
+                "ALTER TABLE questions ADD COLUMN evidence_json JSON DEFAULT '[]'"
+            ))
+        if "agent_trace_id" not in q_columns:
+            connection.execute(text(
+                "ALTER TABLE questions ADD COLUMN agent_trace_id INTEGER"
+            ))
+        if "created_at" not in q_columns:
+            ts_type = "TIMESTAMPTZ DEFAULT NOW()" if target_engine.dialect.name == "postgresql" else "DATETIME DEFAULT CURRENT_TIMESTAMP"
+            connection.execute(text(
+                f"ALTER TABLE questions ADD COLUMN created_at {ts_type}"
+            ))
