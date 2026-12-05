@@ -2,7 +2,7 @@ import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle, ArrowLeft, ArrowRight, Building2, CalendarClock, Check, CheckCircle2,
-  ChevronRight, CircleHelp, Clock3, Download, FileCheck2, FileText, LoaderCircle,
+  ChevronRight, CircleHelp, Clock3, Download, ExternalLink, FileCheck2, FileText, LoaderCircle, ScanLine,
   LogOut, MessageSquareText, Send, ShieldCheck, Sparkles, UploadCloud,
 } from "lucide-react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -15,8 +15,12 @@ type ContractRow = {
   id: number; company_id: number; code: string; supplier: string; title: string; end_date: string | null;
   deadline?: string | null; rules: Record<string, Rule> & { atualizacao_em_revisao: boolean; alterado: boolean };
 };
+type Publisher = string | { name?: string } | null;
+type Publication = { id: number; category: string; value: any; status: string; published_at?: string | null; publisher?: Publisher; published_by?: Publisher | number };
+type ExternalCitation = { id: string; external?: true; source?: string; link?: string };
+type Citation = Evidence | ExternalCitation;
 type ToolCall = { name: string; args: Record<string, unknown>; result: unknown };
-type ChatResult = { answer: string; citations: Evidence[]; trace: ToolCall[]; suggest_question: boolean };
+type ChatResult = { answer: string; citations: Citation[]; trace: ToolCall[]; suggest_question: boolean };
 
 const landing = (user: User) => user.role === "cliente" ? "/portal" : user.role === "admin" ? "/admin" : "/clientes";
 const cx = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(" ");
@@ -300,6 +304,10 @@ function StatusBadge({ status, pending }: { status: string; pending: boolean }) 
   return <span className="badge badge-gray">Sem publicação</span>;
 }
 
+function OcrBadge() {
+  return <span className="badge badge-amber"><ScanLine size={13} /> OCR — conferir com original</span>;
+}
+
 function PortfolioRow({ row, isClient }: { row: ContractRow; isClient: boolean }) {
   const renewal = renewalValue(row.rules.renovacao?.value);
   const notice = row.rules.aviso_nao_renovacao?.value;
@@ -515,7 +523,7 @@ function FindingCard({ finding, published, onChanged }: { finding: any; publishe
     review.mutate({ decision, justification, new_value });
   }
   return <article className="card finding">
-    <div className="finding-head"><div><h3>{categoryNames[finding.category] || finding.category}</h3><div className="finding-value">{formatRule(finding.category, finding.value) || "Valor não identificado"}</div></div><StatusBadge status={published ? "publicado" : finding.status} pending={false} /></div>
+    <div className="finding-head"><div><h3>{categoryNames[finding.category] || finding.category}</h3><div className="finding-value">{formatRule(finding.category, finding.value) || "Valor não identificado"}</div></div><div className="status-group"><StatusBadge status={published ? "publicado" : finding.status} pending={false} />{finding.ocr === true && <OcrBadge />}</div></div>
     {finding.gap_reason && <div className="alert">{finding.gap_reason}</div>}
     {(finding.evidence || []).map((item: Evidence) => <EvidenceCard key={item.id} evidence={item} />)}
     {!!finding.ignored?.length && <div className="evidence-meta" style={{ marginTop: 12 }}>Documentos ignorados: {finding.ignored.map((item: any) => item.reason).join(" · ")}</div>}
@@ -578,7 +586,8 @@ function DocumentsPanel({ contract, isClient, onChanged }: { contract: any; isCl
         <div className="doc-subtitle">{document.kind} · {document.pages || "—"} páginas · {document.visibility === "interno" ? "Interno" : "Compartilhado"}</div>
         {document.processing_error && <div className="evidence-meta">{document.processing_error}</div>}
       </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+      <div className="status-group">
+        {document.ocr === true && <OcrBadge />}
         <span className={cx("badge", document.processing_status === "concluido" ? "badge-green" : document.processing_status === "erro" ? "badge-red" : "badge-blue")}>
           {document.processing_status === "concluido" ? "Processado" : document.processing_status === "erro" ? "Erro" : document.processing_status === "pendente" ? "Na fila" : "Processando"}
         </span>
@@ -589,16 +598,30 @@ function DocumentsPanel({ contract, isClient, onChanged }: { contract: any; isCl
   </section>;
 }
 
-function HistoryPanel({ contractId, publications, isClient }: { contractId: string; publications: any[]; isClient: boolean }) {
+function HistoryPanel({ contractId, publications, isClient }: { contractId: string; publications: Publication[]; isClient: boolean }) {
   const history = useQuery<any[]>({ queryKey: ["history", contractId], queryFn: () => api(`/contracts/${contractId}/history`), enabled: !isClient });
   const activity = history.data?.filter((item) => item.entity !== "publication");
   const actions: Record<string, string> = { uploaded: "Documento enviado", confirmar: "Achado confirmado", corrigir: "Achado corrigido", manter_pendente: "Achado mantido em revisão" };
+  const versions = [...publications].sort((a, b) =>
+    (b.published_at || "").localeCompare(a.published_at || "") || b.id - a.id);
   return <div className="grid"><section className="card panel"><h2>Histórico de publicações</h2>
     {!publications.length && <EmptyState title="Nenhuma publicação registrada" detail="As versões publicadas pelo escritório aparecerão aqui." />}
-    {[...publications].sort((a, b) => (b.published_at || "").localeCompare(a.published_at || "")).map((item) => <div className="timeline-item" key={item.id}>
-      <div><div className="strong">{categoryNames[item.category]}</div><div className="doc-subtitle">{formatRule(item.category, item.value) || "Valor não identificado"}</div></div>
-      <div className="publication-label"><span className={cx("badge", item.status === "publicado" ? "badge-green" : "badge-gray")}>{item.status === "publicado" ? "Publicação atual" : "Versão anterior"}</span><small>{item.published_at ? new Date(item.published_at).toLocaleString("pt-BR") : "—"}</small></div>
-    </div>)}
+    {versions.map((item, index) => {
+      const previous = versions.slice(index + 1).find((version) => version.category === item.category);
+      const format = (value: any) => (item.category === "aviso_nao_renovacao" ? noticeText(value) : formatRule(item.category, value)) || "Valor não identificado";
+      const author = item.publisher ?? item.published_by;
+      const publisher = typeof author === "string" ? author : typeof author === "object" ? author?.name : undefined;
+      return <div className="timeline-item" key={item.id}>
+        <div><div className="strong">{categoryNames[item.category]}</div>
+          <div className="publication-change">
+            {previous && <><span><span className="sr-only">Antes: </span>{format(previous.value)}</span><span aria-hidden="true">→</span></>}
+            <strong><span className="sr-only">{previous ? "Depois: " : "Valor: "}</span>{format(item.value)}</strong>
+          </div>
+          <small className="doc-subtitle">{publisher ? `Publicado por ${publisher}` : "Responsável pela publicação não informado"}</small>
+        </div>
+        <div className="publication-label"><span className={cx("badge", item.status === "publicado" ? "badge-green" : "badge-gray")}>{item.status === "publicado" ? "Publicação atual" : "Versão substituída"}</span><small>{item.published_at ? new Date(item.published_at).toLocaleString("pt-BR") : "Data não informada"}</small></div>
+      </div>;
+    })}
   </section>
   {!isClient && <section className="card panel"><h2>Atividade do escritório</h2>
     {history.isLoading && <LoadingState />}
@@ -656,11 +679,35 @@ function ChatPage({ user }: { user: User }) {
   </div>;
 }
 
-function CitedAnswer({ answer, citations, onSource }: { answer: string; citations: Evidence[]; onSource: (citation: Evidence) => void }) {
-  return <>{answer.split(/(\[\[fonte:[^\]]+\]\])/g).map((part, index) => {
+function externalLink(link?: string) {
+  if (!link) return null;
+  try {
+    const url = new URL(link);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizedQuote(text: string) {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function CitedAnswer({ answer, citations, onSource }: { answer: string; citations: Citation[]; onSource: (citation: Evidence) => void }) {
+  return <>{answer.split(/(\[\[fonte:[^\]]+\]\]|\*\*[^*\n]+\*\*)/g).map((part, index) => {
+    if (part.startsWith("**") && part.endsWith("**")) return <strong key={index}>{part.slice(2, -2)}</strong>;
     if (!part.startsWith("[[fonte:")) return part;
-    const citation = citations.find((item) => item.id === part.slice(8, -2));
-    return citation ? <button type="button" key={index} className="citation-chip" onClick={() => onSource(citation)} aria-label={`Abrir fonte: ${citation.document_title}, página ${citation.page}, ${citation.clause_ref}`}><FileText size={12} /> Fonte {citations.indexOf(citation) + 1} · p. {citation.page}</button> : <span key={index} className="muted">[Fonte indisponível]</span>;
+    const id = part.slice(8, -2);
+    const citation = citations.find((item) => item.id === id);
+    const kind = id.startsWith("lei:") ? "legislação" : id.startsWith("prec:") ? "precedente" : null;
+    if (kind || (citation && "external" in citation && citation.external)) {
+      const source = citation as ExternalCitation | undefined;
+      const href = externalLink(source?.link);
+      const label = kind ? `Fonte externa · ${kind}` : "Fonte externa";
+      return href ? <a key={index} className="citation-chip citation-external" href={href} target="_blank" rel="noopener noreferrer" title={source?.source ? `${source.source} · abre em nova aba` : "Abre em nova aba"}><ExternalLink size={12} /> {label}</a>
+        : <span key={index} className="citation-chip citation-external">Fonte externa indisponível</span>;
+    }
+    return citation && "document_id" in citation ? <button type="button" key={index} className="citation-chip" onClick={() => onSource(citation)} aria-label={`Abrir fonte: ${citation.document_title}, página ${citation.page}, ${citation.clause_ref}`}><FileText size={12} /> Fonte {citations.indexOf(citation) + 1} · p. {citation.page}</button> : <span key={index} className="muted">[Fonte indisponível]</span>;
   })}</>;
 }
 
@@ -674,11 +721,14 @@ function ChatWorkspace({ user, contractId, contractCode, suggestedContract }: { 
   const [selectedEvidence, setSelectedEvidence] = useState<Evidence | null>(null);
   const [forwarded, setForwarded] = useState(false);
   const scrollArea = useRef<HTMLDivElement>(null);
-  const source = useQuery<any>({
+  const sourcePage = useRef<HTMLDivElement>(null);
+  const source = useQuery<{ text: string; highlight_ranges: { start: number; end: number }[] }>({
     queryKey: ["chat-source", selectedEvidence?.document_id, selectedEvidence?.page],
     queryFn: () => api(`/documents/${selectedEvidence?.document_id}/source?page=${selectedEvidence?.page}`),
     enabled: Boolean(selectedEvidence),
   });
+  const selectedRanges = selectedEvidence && source.data?.highlight_ranges?.filter((range) =>
+    normalizedQuote(source.data.text.slice(range.start, range.end)) === normalizedQuote(selectedEvidence.quote));
   const ask = useMutation({
     mutationFn: (text: string) => api<ChatResult>("/agent/ask", { method: "POST", body: JSON.stringify({
       question: contractCode && !text.toUpperCase().includes(contractCode.toUpperCase()) ? `Contrato selecionado: ${contractCode}. ${text}` : text,
@@ -693,6 +743,11 @@ function ChatWorkspace({ user, contractId, contractCode, suggestedContract }: { 
     const area = scrollArea.current;
     if (area) area.scrollTop = area.scrollHeight;
   }, [messages, ask.isPending]);
+  useEffect(() => {
+    const page = sourcePage.current;
+    const highlight = page?.querySelector("mark");
+    if (page && highlight) page.scrollTop += highlight.getBoundingClientRect().top - page.getBoundingClientRect().top - 12;
+  }, [source.data, selectedEvidence]);
   const forward = useMutation({
     mutationFn: () => api("/questions", { method: "POST", body: JSON.stringify({
       contract_id: contractId, text: lastQuestion, from_chat: true,
@@ -731,12 +786,12 @@ function ChatWorkspace({ user, contractId, contractCode, suggestedContract }: { 
           <div className="doc-title">{selectedEvidence.document_title}</div><div className="doc-subtitle">Página {selectedEvidence.page} · {selectedEvidence.clause_ref}</div>
           <span className={cx("badge source-badge", selectedEvidence.quote_verified ? "badge-green" : "badge-amber")}>{selectedEvidence.quote_verified ? <ShieldCheck size={13} /> : <AlertCircle size={13} />}{selectedEvidence.quote_verified ? "Citação verificada" : "Citação não verificada"}</span>
           <blockquote className="highlight-quote">“{selectedEvidence.quote}”</blockquote>
-          {source.isLoading ? <LoadingState label="Carregando fonte..." /> : source.error ? <ErrorState error={source.error} /> : <div className="source-text page-text"><HighlightedText text={source.data?.text || "Texto da página indisponível."} ranges={source.data?.highlight_ranges || []} /></div>}
+          {source.isLoading ? <LoadingState label="Carregando fonte..." /> : source.error ? <ErrorState error={source.error} /> : <div className="source-text page-text" ref={sourcePage}><HighlightedText text={source.data?.text || "Texto da página indisponível."} ranges={selectedRanges || []} /></div>}
           <a className="btn btn-outline" style={{ marginTop: 13 }} href={`/api/documents/${selectedEvidence.document_id}/file#page=${selectedEvidence.page}`} target="_blank" rel="noreferrer"><Download size={14} /> Abrir PDF</a>
         </>}
       </section>
       <details className="card trace">
-        <summary><Sparkles size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />O que a IA recebeu</summary>
+        <summary><Sparkles size={14} />O que a IA recebeu</summary>
         <p>Ferramentas consultadas e dados autorizados enviados ao modelo.</p>
         {!messages.some((message) => message.result?.trace.length) && <p>Nenhuma chamada de ferramenta disponível nesta conversa.</p>}
         {messages.flatMap((message) => message.result?.trace || []).map((call, index) => <details key={index} className="trace-call"><summary>{index + 1}. {call.name}</summary>

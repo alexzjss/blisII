@@ -100,6 +100,7 @@ tbody tr:hover { background: #fcfcfb; }
 .tab.active { color: #0b1f3a; border-color: #c9a227; font-weight: 700; }
 .finding { padding: 20px; margin-bottom: 12px; }
 .finding-head { display: flex; justify-content: space-between; gap: 14px; align-items: flex-start; }
+.status-group { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; align-items: center; }
 .finding h3 { font-size: 15px; margin: 0 0 10px; }
 .finding-value { font-size: 16px; font-weight: 700; color: #24364d; margin-bottom: 12px; }
 .evidence-quote { border-left: 3px solid #c9a227; background: #faf9f5; padding: 13px 15px; color: #4f5b68; font-size: 13px; line-height: 1.6; }
@@ -199,9 +200,11 @@ tbody tr:hover { background: #fcfcfb; }
 .review-dialog .field { margin: 12px 0; }
 .review-dialog .finding-actions { justify-content: flex-end; }
 .publication-label { display: grid; justify-items: end; gap: 4px; color: #647186; }
+.publication-change { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 5px 0 2px; color: #54657c; font-size: 13px; }
+.publication-change strong { color: #0b1f3a; }
 .chat-intro { margin-bottom: 18px; }
 .chat-contract { max-width: 390px; margin-bottom: 14px; }
-.chat-window { min-height: min(500px, 72vh); max-height: 76vh; }
+.chat-window { height: clamp(340px, calc(100vh - 280px), 640px); min-height: 0; }
 .chat-heading { display: flex; align-items: center; gap: 11px; }
 .chat-messages { min-height: 0; }
 .chat-suggestions { display: grid; justify-items: start; gap: 7px; color: #617188; font-size: 11px; font-weight: 700; }
@@ -209,9 +212,12 @@ tbody tr:hover { background: #fcfcfb; }
 .chat-unavailable .breadcrumb { display: flex; margin: 4px 0 0; }
 .citation-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; margin: 0 1px; vertical-align: middle; font-weight: 800; white-space: nowrap; }
 .citation-chip:hover { background: #f5e5ae; }
-.source-panel { position: static; min-height: 175px; }
+.citation-external { color: #264682; background: #edf3ff; border-color: #a8bce6; }
+a.citation-external:hover { background: #dbe7ff; }
+.source-panel { position: static; min-height: 175px; padding: 15px 18px; }
 .source-badge { margin-top: 10px; }
-.page-text { max-height: 135px; overflow: auto; padding: 7px 9px; border-radius: 6px; background: #f4f7fa; }
+.page-text { max-height: 106px; overflow: auto; padding: 7px 9px; border-radius: 6px; background: #f4f7fa; }
+.trace summary > svg { display: inline-block; vertical-align: text-bottom; margin: 0 6px; }
 .trace p, .trace-call strong { font-size: 11px; color: #526174; margin: 8px 0 0; }
 .trace-call { padding: 8px 9px; margin-top: 8px; border: 1px solid #e4e8ed; border-radius: 7px; }
 .trace-call pre { max-height: 150px; }
