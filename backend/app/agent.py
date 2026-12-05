@@ -71,7 +71,7 @@ def _search_words(value):
     return re.findall(r"\w+", _search_normalize(value))
 
 
-def _search_documents(db, user, company_ids, query, contract_query=None):
+def _search_documents(db, user, company_ids, query, contract_query=None, limit=5):
     terms = [
         term for term in _search_words(query)
         if term not in _SEARCH_STOP_WORDS and (len(term) > 1 or term.isdigit())
@@ -128,7 +128,7 @@ def _search_documents(db, user, company_ids, query, contract_query=None):
             score += 1
         matches.append((score, clause, document))
     matches.sort(key=lambda match: (-match[0], match[2].id, match[1].id))
-    matches = matches[:5]
+    matches = matches[:limit]
     if not matches:
         return {"resultados": []}
 
