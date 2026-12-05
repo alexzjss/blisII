@@ -5,13 +5,10 @@ import type { ContractRow } from "./PortfolioData";
 
 const code = "CT-AUR-001";
 const notice = "aviso_nao_renovacao";
-const files = ["alfa-aditivo-1.pdf", "alfa-minuta-90.pdf", "alfa-aditivo-injecao.pdf"] as const;
+export const demoFiles = ["alfa-aditivo-1.pdf", "alfa-minuta-90.pdf", "alfa-aditivo-injecao.pdf"] as const;
+const files = demoFiles;
 type FileName = typeof files[number];
-type Preview = {
-  arquivo: string; sha256: string | null; erro: string | null; alerta_seguranca: unknown;
-  sugestao: { tipo: string | null; formalizado: boolean | null; vigencia_inicio: string | null };
-  contrato_sugerido: { codigo: string; confianca: string } | null;
-};
+import type { Preview } from "./BatchUpload";
 type Finding = { id: number; run_id: number; category: string; status: string; value: unknown; evidence: Evidence[]; gap_reason?: string };
 type DemoDocument = { id: number; processing_status: string; processing_error?: string; alerta_seguranca?: unknown };
 type Detail = ContractRow & { documents: DemoDocument[]; findings: Finding[] };

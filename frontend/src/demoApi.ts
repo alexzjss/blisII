@@ -1,7 +1,7 @@
 import { ApiError } from "./api";
 
 export type DemoRole = "admin" | "helena" | "aurora" | "horizonte";
-const emails: Record<DemoRole, string> = {
+export const demoEmails: Record<DemoRole, string> = {
   admin: "admin@klauz.demo",
   helena: "helena@klauz.demo",
   aurora: "compras@aurora.demo",
@@ -27,7 +27,7 @@ export function makeDemoApi(signal: AbortSignal) {
   async function tokenFor(role: DemoRole) {
     const previous = tokens.get(role);
     if (previous) return previous;
-    const login = await request("/api/auth/login", jsonPost({ email: emails[role], password: "klauz2026" }));
+    const login = await request("/api/auth/login", jsonPost({ email: demoEmails[role], password: "klauz2026" }));
     const body = await login.json();
     const token = body.access_token || body.token;
     if (typeof token !== "string" || !token.trim()) throw new Error("Login da demo não retornou token");
