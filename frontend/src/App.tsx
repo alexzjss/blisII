@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle, ArrowLeft, ArrowRight, Building2, CalendarClock, Check, CheckCircle2,
   ChevronRight, CircleHelp, Clock3, Download, ExternalLink, FileCheck2, FileText, LoaderCircle, ScanLine,
-  Bell, BookOpen, House, LogOut, Menu, MessageSquareText, Moon, RotateCcw, Scale, Send, Settings, ShieldCheck, Sparkles, Sun, UploadCloud, X,
+  Bell, BookOpen, House, LogOut, MessageSquareText, Moon, RotateCcw, Scale, Send, Settings, ShieldCheck, Sparkles, Sun, UploadCloud, X,
 } from "lucide-react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, categoryNames, moneyDate } from "./api";
@@ -27,6 +27,9 @@ import GlobalSearch from "./GlobalSearch";
 import { CalendarExport, McpPanel } from "./WorkspaceTools";
 import DataExport, { ExportDataLink } from "./DataExport";
 import WorkspaceLibrary from "./WorkspaceLibrary";
+import MobileNavigation from "./MobileNavigation";
+import MobileEvidence, { useMobileKeyboard } from "./MobileEvidence";
+import AccessibilityPanel, { RouteHeadingFocus } from "./AccessibilityPanel";
 
 type Publisher = string | { name?: string } | null;
 type Publication = { id: number; category: string; value: any; status: string; published_at?: string | null; published_by_name?: string | null; publisher?: Publisher; published_by?: Publisher | number };
@@ -36,11 +39,11 @@ const cx = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).j
 const dateLabel = (value?: string | null) => moneyDate(value);
 
 function LoadingState({ label = "Carregando informações..." }: { label?: string }) {
-  return <div className="state-card loading"><LoaderCircle className="animate-spin" size={21} /> <span>{label}</span></div>;
+  return <div className="state-card loading" role="status"><LoaderCircle className="animate-spin" size={21} /> <span>{label}</span></div>;
 }
 
 function ErrorState({ error }: { error: Error }) {
-  return <div className="state-card error"><AlertCircle size={20} /><p>{error.message}</p></div>;
+  return <div className="state-card error" role="alert"><AlertCircle size={20} /><p>{error.message}</p></div>;
 }
 
 function EmptyState({ title, detail }: { title: string; detail: string }) {
@@ -62,6 +65,7 @@ function HighlightedText({ text, ranges }: { text: string; ranges: { start: numb
 }
 
 function App() {
+  useMobileKeyboard();
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -110,6 +114,7 @@ function App() {
           <Route path="/chat" element={<ChatPage user={session.data} />} />
           <Route path="*" element={<Navigate to={landing(session.data)} replace />} />
         </Routes>
+        <RouteHeadingFocus />
       </main>
       <FloatingAssistant key={session.data.id} user={session.data} />
     </div>
@@ -120,34 +125,22 @@ function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> 
   const logout = useMutation({ mutationFn: async () => onLogout() });
   const questions = useQuestions(user, user.role === "advogado");
   const open = questions.data?.filter((question) => question.status === "aberta").length || 0;
-  const [menu, setMenu] = useState(false);
   const [dark, setDark] = useState(document.documentElement.dataset.theme === "dark");
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const location = useLocation();
-  useEffect(() => setMenu(false), [location.pathname]);
-  useEffect(() => {
-    if (!menu) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setMenu(false); menuButton.current?.focus(); }
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [menu]);
   const client = user.role === "cliente";
   const admin = user.role === "admin";
   const links = [
-    { to: landing(user), label: client ? "Meu portal" : "Início", icon: House },
-    ...(!client ? [{ to: "/contratos", label: "Contratos", icon: FileText }] : []),
+    { to: landing(user), label: client ? "Meu portal" : "Início", icon: House, tab: client ? "Portal" : "Início" },
+    ...(!client ? [{ to: "/contratos", label: "Contratos", icon: FileText, tab: "Contratos" }] : []),
     ...(!client && !admin ? [{ to: "/revisoes", label: "Revisões e publicação", icon: ShieldCheck }] : []),
     ...(!client ? [{ to: "/fontes", label: "Fontes e evidências", icon: BookOpen }] : []),
     ...(!client ? [{ to: "/envio-em-lote", label: "Envio em lote", icon: UploadCloud }] : []),
-    { to: "/prazos", label: "Prazos e avisos", icon: CalendarClock },
-    { to: "/duvidas", label: client ? "Minhas dúvidas" : "Dúvidas", icon: MessageSquareText, count: open },
+    { to: "/prazos", label: "Prazos e avisos", icon: CalendarClock, tab: "Prazos" },
+    { to: "/duvidas", label: client ? "Minhas dúvidas" : "Dúvidas", icon: MessageSquareText, count: open, tab: client ? "Dúvidas" : undefined },
     ...(!client ? [{ to: "/auditoria", label: "Auditoria", icon: Clock3 }, { to: "/qualidade", label: "Qualidade", icon: FileCheck2 }] : []),
     ...(!client && !admin ? [{ to: "/como-decide", label: "Como o Klauz decide", icon: Scale }] : []),
     ...(admin ? [{ to: "/admin", label: "Administração", icon: Settings }] : []),
     { to: "/exportar-dados", label: "Exportar dados", icon: Download },
-    { to: "/chat", label: "Perguntar ao Klauz", icon: Sparkles },
+    { to: "/chat", label: "Perguntar ao Klauz", icon: Sparkles, tab: "Chat" },
   ];
   function toggleTheme() {
     const next = !dark;
@@ -158,23 +151,23 @@ function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> 
   return <>
     <a className="skip-link" href="#conteudo">Ir para o conteúdo</a>
     <header className="workspace-top">
-      <button ref={menuButton} className="icon-btn mobile-menu" type="button" onClick={() => setMenu(!menu)}
-        aria-label={menu ? "Fechar menu" : "Abrir menu"} aria-expanded={menu} aria-controls="workspace-sidebar">{menu ? <X size={20} /> : <Menu size={20} />}</button>
+      <Link to={landing(user)} className="mobile-brand" aria-label="Klauz, início"><img src="/klaus-symbol.svg" alt="" /> <span>Klauz</span></Link>
       <span className="workspace-top-label"><Building2 size={16} /> {client ? "Portal da empresa" : "Gestão contratual"}</span>
       <div className="workspace-tools">
         <GlobalSearch userId={user.id} />
         <span className="workspace-date">{new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" })}</span>
         <Link to="/prazos" className="icon-btn" aria-label="Abrir prazos" title="Prazos"><Bell size={18} /></Link>
+        <AccessibilityPanel />
         <button className="icon-btn" type="button" onClick={toggleTheme} aria-label="Modo escuro" aria-pressed={dark} title={dark ? "Ativar tema claro" : "Ativar tema escuro"}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>
       </div>
     </header>
-    <aside className={`workspace-sidebar${menu ? " is-open" : ""}`} id="workspace-sidebar">
+    <aside className="workspace-sidebar">
       <Link to={landing(user)} className="brand" aria-label="Klauz, início">
         <img className="brand-symbol" src="/klaus-symbol.svg" alt="" /> Klauz
       </Link>
       <div className="sidebar-context"><small>ESPAÇO DE TRABALHO</small><strong>{client ? "Minha empresa" : admin ? "Administração" : "Escritório de advocacia"}</strong></div>
       <nav className="main-nav" aria-label="Navegação principal">
-        {links.map(({ to, label, icon: Icon, count }) => <NavLink key={to} to={to} onClick={() => setMenu(false)}
+        {links.map(({ to, label, icon: Icon, count }) => <NavLink key={to} to={to}
           className={({ isActive }) => cx("nav-link", isActive && "active", to === "/chat" && "nav-assistant")}>
           <Icon size={17} aria-hidden="true" /><span>{label}</span>{Boolean(count) && <span className="nav-count" aria-label={`${count} abertas`}>{count}</span>}
         </NavLink>)}
@@ -186,6 +179,7 @@ function Header({ user, onLogout }: { user: User; onLogout: () => Promise<void> 
         {logout.isError && <p className="alert error logout-error" role="alert">Não foi possível sair. Tente novamente.</p>}
       </div>
     </aside>
+    <MobileNavigation links={links} userName={user.name} logout={() => logout.mutate()} pending={logout.isPending} failed={logout.isError} />
   </>;
 }
 
@@ -220,7 +214,8 @@ function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
     login.mutate({ email, password });
   }
   return (
-    <div className="login-page">
+    <main className="login-page" id="conteudo" tabIndex={-1}>
+      <a className="skip-link" href="#login-form">Ir para o conteúdo</a>
       <section className="login-brand-side">
         <Link to="/login" className="brand"><img className="brand-symbol" src="/klaus-symbol.svg" alt="" /> Klauz</Link>
         <div className="login-message">
@@ -236,7 +231,8 @@ function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
         <div className="login-side-note">Ambiente de demonstração • Dados sintéticos</div>
       </section>
       <section className="login-form-side">
-        <form className="card login-card" onSubmit={submit}>
+        <form className="card login-card" id="login-form" tabIndex={-1} onSubmit={submit}>
+          <div className="login-a11y"><AccessibilityPanel login /></div>
           <span className="eyebrow">Acesso ao Klauz</span>
           <h2>Entre na sua conta</h2>
           <p className="subtitle">Abra um perfil da demonstração ou entre com suas credenciais.</p>
@@ -258,7 +254,7 @@ function LoginPage({ onLogin }: { onLogin: (user: User) => void }) {
           </div>
         </form>
       </section>
-    </div>
+    </main>
   );
 }
 
@@ -421,8 +417,8 @@ function PortfolioTable({ rows, isClient }: { rows: ContractRow[]; isClient: boo
       <label>Análise<select className="input" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Todas as situações</option><option value="revisao">Em revisão</option><option value="nao_analisado">Não analisado</option></select></label>
     </div>}
     {!matches.length ? <EmptyState title="Nenhum contrato encontrado" detail={isClient ? "As conclusões aparecem aqui após publicação pelo escritório." : "Nenhum contrato corresponde à seleção atual."} /> : <div className="table-wrap" tabIndex={0} role="region" aria-label="Tabela de contratos">
-        <table className="portfolio-table"><thead><tr><th>Fornecedor / contrato</th><th>Renovação automática</th><th>Aviso para não renovar</th><th>Data-limite do aviso</th><th>Situação</th><th>Fontes</th><th>Rescisão / responsabilidade</th></tr></thead>
-          <tbody>{matches.map((row) => <PortfolioRow key={row.id} row={row} isClient={isClient} />)}</tbody>
+        <table className="portfolio-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader">Fornecedor / contrato</th><th role="columnheader">Renovação automática</th><th role="columnheader">Aviso para não renovar</th><th role="columnheader">Data-limite do aviso</th><th role="columnheader">Situação</th><th role="columnheader">Fontes</th><th role="columnheader">Rescisão / responsabilidade</th></tr></thead>
+          <tbody role="rowgroup">{matches.map((row) => <PortfolioRow key={row.id} row={row} isClient={isClient} />)}</tbody>
         </table>
       </div>}
   </section>;
@@ -462,15 +458,15 @@ function PortfolioRow({ row, isClient }: { row: ContractRow; isClient: boolean }
   const rowPending = row.rules.atualizacao_em_revisao === true;
   const status = row.rules.aviso_nao_renovacao?.status || row.rules.renovacao?.status || "sem_publicacao";
   const sourceCount = row.rules.aviso_nao_renovacao?.evidence_count || row.rules.renovacao?.evidence_count || 0;
-  return <tr className={cx(rowPending && "changed-row")}>
-    <td><Link className="contract-link" to={`/contratos/${row.id}`}>{row.supplier || "Fornecedor não informado"} <ChevronRight size={14} /><br /><span className="muted">{row.code}{row.title && ` · ${row.title}`}</span></Link>{!isClient && row.rules.alterado && <span className="changed-mark">alterado</span>}</td>
-    <td><span className={renewal === null ? "muted" : "strong"}>{renewal === null ? "—" : renewal ? "Sim" : "Não"}</span></td>
-    <td className="strong">{noticeText(notice)}</td>
-    <td><span className="strong">{row.deadline ? dateLabel(row.deadline) : "—"}</span></td>
-    <td>{!isClient && Object.keys(categoryNames).every((category) => !row.rules[category] || row.rules[category].status === "sem_publicacao") ? <span className="badge badge-gray">Não analisado</span> : <StatusBadge status={status} pending={false} />}
+  return <tr role="row" className={cx(rowPending && "changed-row")}>
+    <td role="cell"><Link className="contract-link" to={`/contratos/${row.id}`}>{row.supplier || "Fornecedor não informado"} <ChevronRight size={14} /><br /><span className="muted">{row.code}{row.title && ` · ${row.title}`}</span></Link>{!isClient && row.rules.alterado && <span className="changed-mark">alterado</span>}</td>
+    <td role="cell" data-label="Renovação automática"><span className={renewal === null ? "muted" : "strong"}>{renewal === null ? "—" : renewal ? "Sim" : "Não"}</span></td>
+    <td role="cell" data-label="Aviso para não renovar" className="strong">{noticeText(notice)}</td>
+    <td role="cell" data-label="Data-limite do aviso"><span className="strong">{row.deadline ? dateLabel(row.deadline) : "—"}</span></td>
+    <td role="cell" data-label="Situação">{!isClient && Object.keys(categoryNames).every((category) => !row.rules[category] || row.rules[category].status === "sem_publicacao") ? <span className="badge badge-gray"><CircleHelp size={13} aria-hidden="true" /> Não analisado</span> : <StatusBadge status={status} pending={false} />}
       {row.stage && <div className="portfolio-stage"><StageBadge stage={row.stage} /></div>}{rowPending && <span className="row-review"><Clock3 size={12} /> {isClient ? "Atualização em revisão" : "Atualização pendente"}</span>}</td>
-    <td><span className="muted">{sourceCount ? `${sourceCount} ${sourceCount === 1 ? "fonte" : "fontes"}` : "—"}</span></td>
-    <td><PortfolioLegalRules rules={row.rules} code={row.code} isClient={isClient} /></td>
+    <td role="cell" data-label="Fontes"><span className="muted">{sourceCount ? `${sourceCount} ${sourceCount === 1 ? "fonte" : "fontes"}` : "—"}</span></td>
+    <td role="cell" data-label="Rescisão / responsabilidade"><PortfolioLegalRules rules={row.rules} code={row.code} isClient={isClient} /></td>
   </tr>;
 }
 
@@ -639,7 +635,7 @@ function EvidenceCard({ evidence }: { evidence: Evidence }) {
       “{evidence.quote}”
       <div className="evidence-meta">{evidence.document_title} · p. {evidence.page} · {evidence.clause_ref || evidence.clause}</div>
     </button>
-    {selected && <div className="source-text" style={{ padding: 12 }}>{source.isLoading ? "Carregando fonte..." : source.data?.text ? <HighlightedText text={source.data.text} ranges={source.data.highlight_ranges || []} /> : "Fonte indisponível"}</div>}
+    {selected && <MobileEvidence open={selected} close={() => setSelected(false)}><div className="source-text" style={{ padding: 12 }} aria-live="polite">{source.isLoading ? "Carregando fonte..." : source.data?.text ? <HighlightedText text={source.data.text} ranges={source.data.highlight_ranges || []} /> : "Fonte indisponível"}</div></MobileEvidence>}
   </div>;
 }
 
@@ -840,7 +836,7 @@ function ChatPage({ user }: { user: User }) {
   const companies = portfolio.data?.companies || [];
   const company = selected ? companies.find((item) => item.id === selected.company_id) : companies.length === 1 ? companies[0] : undefined;
   const initialQuestion = typeof location.state?.question === "string" ? location.state.question : undefined;
-  return <div>
+  return <div className="chat-page">
     <div className="page-intro chat-intro"><div><span className="eyebrow">Assistente jurídico</span><h1>Perguntar ao Klauz</h1><p className="subtitle">{user.role === "cliente" ? "Pergunte sobre as conclusões publicadas e confira as fontes no documento original." : "Consulte as regras e fontes da carteira atribuída ao escritório."}</p></div><span className="badge badge-blue"><Sparkles size={13} /> IA com fontes</span></div>
     {user.role === "advogado" && portfolio.data && <div className="field chat-contract"><label htmlFor="chat-contract">Contexto de contrato</label><select className="input" id="chat-contract" value={contractId || ""} onChange={(e) => setSearchParams(e.target.value ? { contract_id: e.target.value } : {})}><option value="">Toda a carteira atribuída</option>{contracts.map((item) => <option key={item.id} value={item.id}>{item.code} · {item.supplier}</option>)}</select></div>}
     {selected && user.role === "cliente" && <Link className="breadcrumb" to={`/contratos/${selected.id}`}><ArrowLeft size={14} /> {selected.code} · {selected.supplier}</Link>}
@@ -996,10 +992,10 @@ function ChatWorkspace({ user, contractId, selected, company, contracts, initial
     }),
     onSuccess: () => { setForwarded(true); setChooseForwardContract(false); queryClient.invalidateQueries({ queryKey: ["questions"] }); },
   });
-  function send(value: string) {
+  function send(value: string, showTranscript = false) {
     const text = value.trim();
     if (!text || ask.isPending) return;
-    setQuestion("");
+    setQuestion(showTranscript ? text : "");
     setLastQuestion(text);
     setLastContractId(contractId);
     setForwarded(false);
@@ -1026,11 +1022,13 @@ function ChatWorkspace({ user, contractId, selected, company, contracts, initial
         {(messages.length === 1 || compact) && <SuggestedQuestions questions={suggestions(user.role, selected, company)} disabled={ask.isPending || Boolean(contractId && !contractCode)} onSend={send} />}
         {ask.isPending && <div className="message assistant"><LoaderCircle size={14} className="animate-spin" /> Consultando o contexto autorizado...</div>}
       </div>
-      <form className="chat-input" onSubmit={(event) => { event.preventDefault(); send(question); }}><input className="input" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Escreva uma pergunta sobre seus contratos..." aria-label="Sua pergunta" /><button className="btn btn-primary" type="submit" disabled={!question.trim() || ask.isPending}><Send size={15} /> Enviar</button></form>
-      {compact && <AssistantVoice active={active} busy={ask.isPending} textToRead={result?.answer} onTranscript={send} />}
+      <div className="chat-composer">
+        <form className="chat-input" onSubmit={(event) => { event.preventDefault(); send(question); }}><input className="input" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Escreva uma pergunta sobre seus contratos..." aria-label="Sua pergunta" /><button className="btn btn-primary" type="submit" disabled={!question.trim() || ask.isPending}><Send size={15} /> Enviar</button></form>
+        <AssistantVoice active={active} busy={ask.isPending} textToRead={result?.answer} onTranscript={(text) => send(text, true)} />
+      </div>
     </section>
     <aside>
-      {(!compact || selectedEvidence) && <section className="card source-panel">
+      {(!compact || selectedEvidence) && <MobileEvidence open={Boolean(selectedEvidence)} close={() => setSelectedEvidence(null)}><section className="card source-panel">
         <div className="section-heading" style={{ padding: 0, marginBottom: 12 }}><h2 style={{ fontSize: 14 }}>Visualizador de fonte</h2>{selectedEvidence && <button className="btn btn-quiet" onClick={() => setSelectedEvidence(null)} aria-label="Fechar fonte">×</button>}</div>
         {!selectedEvidence ? <div className="empty-state" style={{ padding: "23px 10px" }}><FileCheck2 size={21} /><p>Selecione uma citação para abrir o documento de origem.</p></div> : <>
           <div className="doc-title">{selectedEvidence.document_title}</div><div className="doc-subtitle">Página {selectedEvidence.page} · {selectedEvidence.clause_ref || selectedEvidence.clause}</div>
@@ -1039,7 +1037,7 @@ function ChatWorkspace({ user, contractId, selected, company, contracts, initial
           {source.isLoading ? <LoadingState label="Carregando fonte..." /> : source.error ? <ErrorState error={source.error} /> : <div className="source-text page-text" ref={sourcePage}><HighlightedText text={source.data?.text || "Texto da página indisponível."} ranges={selectedRanges || []} /></div>}
           <a className="btn btn-outline" style={{ marginTop: 13 }} href={`/api/documents/${selectedEvidence.document_id}/file#page=${selectedEvidence.page}`} target="_blank" rel="noreferrer"><Download size={14} /> Abrir PDF</a>
         </>}
-      </section>}
+      </section></MobileEvidence>}
       {(!compact || messages.some((message) => message.result?.trace?.length)) && <details className="card trace">
         <summary><Sparkles size={14} />O que a IA recebeu</summary>
         <p>Ferramentas consultadas e dados autorizados enviados ao modelo.</p>

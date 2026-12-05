@@ -25,11 +25,11 @@ export default function ComparisonPanel({ user, contractId, code, publications, 
           const published = publications.find((item) => item.category === cat.categoria && item.status === "publicado");
           return <tr key={cat.categoria}>
             <th scope="row">{categoryNames[cat.categoria] || cat.categoria}{cat.alterada && <span className="badge badge-amber">Alterada</span>}</th>
-            <td>{published ? <><span className="badge badge-green">Regra vigente</span><strong>{formatRule(cat.categoria, published.value) || readable(published.value)}</strong></> : <span className="muted">Ainda não publicada</span>}</td>
+            <td data-label="Conclusão publicada">{published ? <><span className="badge badge-green">Regra vigente</span><strong>{formatRule(cat.categoria, published.value) || readable(published.value)}</strong></> : <span className="muted">Ainda não publicada</span>}</td>
             {docs.map((doc) => {
               const version = cat.versoes.find((item) => item.document_id === doc.document_id);
               const evidence = version?.evidence;
-              return <td key={doc.document_id} className={version?.aplicada ? "applied-cell" : undefined}>
+              return <td key={doc.document_id} data-label={doc.title} className={version?.aplicada ? "applied-cell" : undefined}>
                 {version ? <>
                   <span className={`badge ${version.aplicada ? "badge-green" : "badge-gray"}`}>{version.aplicada ? "Extraído · aplicado pelo resolvedor" : "Extraído do documento"}</span>
                   <strong>{formatRule(cat.categoria, version.valor) || readable(version.valor)}</strong>

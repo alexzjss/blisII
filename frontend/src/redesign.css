@@ -252,5 +252,5 @@ h1, h2, h3, .brand, .kpi-value { font-family: inherit; color: inherit; }
   .assistant-launcher span { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .001ms !important; transition-duration: .001ms !important; }
+  :root:not([data-a11y-motion="full"]) *, :root:not([data-a11y-motion="full"]) *::before, :root:not([data-a11y-motion="full"]) *::after { scroll-behavior: auto !important; animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }

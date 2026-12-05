@@ -4,9 +4,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import "@fontsource-variable/sora";
+import "@fontsource/atkinson-hyperlegible/latin-400.css";
+import "@fontsource/atkinson-hyperlegible/latin-700.css";
 import "./styles.css";
 import "./extensions.css";
 import "./redesign.css";
+import "./mobile.css";
+import "./a11y.css";
 import tokens from "./design-tokens.json";
 
 const palette = (colors: Record<string, string>) => Object.entries(colors)

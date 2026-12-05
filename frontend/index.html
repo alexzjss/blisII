@@ -3,9 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="google" content="notranslate" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#EDE6DA" />
     <title>Klauz — contexto jurídico confiável</title>
+    <script>
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem("klauz-theme") === "dark" ? "dark" : "light";
+        const allowed = {font: ["100","115","130","150"], contrast: ["off","on"],
+          spacing: ["off","on"], dyslexia: ["off","on"], motion: ["system","reduce","full"],
+          links: ["off","on"], focus: ["off","on"], status: ["off","on"]};
+        const prefs = JSON.parse(localStorage.getItem("klauz-a11y") || "{}");
+        for (const [key, values] of Object.entries(allowed)) {
+          if (values.includes(prefs?.[key])) document.documentElement.setAttribute("data-a11y-" + key, prefs[key]);
+        }
+      } catch {}
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body>
