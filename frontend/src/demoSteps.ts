@@ -84,6 +84,15 @@ export async function resetDemo(c: Context) {
 
 async function confirm(c: Context, names: readonly FileName[]) {
   const missing = names.filter((name) => !c.documents[name]);
+  const existing = names.flatMap((name) => c.documents[name] ?? []);
+  if (existing.length) {
+    const contract = await detail(c, "helena");
+    for (const document of contract.documents) {
+      if (existing.includes(document.id) && document.processing_status === "erro") {
+        await c.api.response("helena", `/documents/${document.id}/retry`, { method: "POST" });
+      }
+    }
+  }
   if (missing.length) {
     const itens = missing.map((arquivo) => {
       const preview = c.previews?.find((item) => item.arquivo === arquivo);
