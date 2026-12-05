@@ -498,6 +498,7 @@ def create_app(start_worker=True, initialize_db=True):
     api.include_router(routes_recursos.router)
     api.include_router(routes_painel.router)
     api.include_router(routes_exportacao.router)
+    api.include_router(__import__(f"{__package__}.routes_voz", fromlist=["router"]).router)
 
     @api.get("/api/contracts/{contract_id}/history")
     def contract_history(contract_id: int, db: Session = Depends(get_db),

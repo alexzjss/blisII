@@ -756,6 +756,8 @@ def contract_comparacao(
 def _map_audit_tipo(entity: str, action: str) -> str:
     if action == "exportacao":
         return "exportacao"
+    if action in ("voz_tts", "voz_stt"):
+        return action
     if action in ("etapa", "negociacao", "negociacao_removida"):
         return "negociacao" if action.startswith("negociacao") else "etapa"
     if entity == "mcp" or action == "mcp":
