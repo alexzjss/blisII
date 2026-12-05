@@ -23,6 +23,7 @@ from .models import (
     Publication,
     Supplier,
 )
+from .resolver import SECURITY_ALERT_REASON
 from .security import archived_document_ids, assigned_company_ids, exclude_archived_sources
 from .verification import verify_answer
 
@@ -83,6 +84,7 @@ def _search_documents(db, user, company_ids, query, contract_query=None):
         .filter(
             Contract.company_id.in_(company_ids), Document.company_id == Contract.company_id,
             Contract.archived_at.is_(None), Document.archived_at.is_(None),
+            Document.alerta_seguranca.is_(None),
         )
     )
     client_publication_sources = set()
@@ -175,6 +177,28 @@ def _search_documents(db, user, company_ids, query, contract_query=None):
     return {"resultados": results}
 
 
+def _agent_calculation(db, calculation, evidence):
+    if not calculation or not calculation.get("evidence_ids"):
+        return calculation
+    sources = {source_id: str(source_id).partition(":")[0] for source_id in calculation["evidence_ids"]}
+    document_ids = {int(document_id) for document_id in sources.values() if document_id.isdecimal()}
+    if not document_ids:
+        return calculation
+    flagged_ids = {str(row.id) for row in db.query(Document.id).filter(
+        Document.id.in_(document_ids), Document.alerta_seguranca.is_not(None),
+    )}
+    if not flagged_ids:
+        return calculation
+    inline_ids = {item["id"] for item in evidence if _complete_citation(item)}
+    return {
+        **calculation,
+        "evidence_ids": [
+            source_id for source_id, document_id in sources.items()
+            if document_id not in flagged_ids or source_id in inline_ids
+        ],
+    }
+
+
 def execute_tool(db: Session, user, name, args, *, company_ids=None):
     if company_ids is None:
         company_ids = assigned_company_ids(db, user)
@@ -221,7 +245,7 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
                             Finding.run_id == latest_run.id if latest_run else Finding.run_id.is_(None),
                         ).first()
                     )
-                    if finding:
+                    if finding and finding.gap_reason != SECURITY_ALERT_REASON:
                         current = finding
                 pending = db.query(Finding).filter(
                     Finding.contract_id == contract.id,
@@ -264,20 +288,22 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
                     Finding.run_id == latest_run.id if latest_run else Finding.run_id.is_(None),
                 ).first()
             )
-            current = finding or publication
+            if finding and finding.gap_reason != SECURITY_ALERT_REASON:
+                current = finding
         if current is None:
             return {"contrato": contract.code, "categoria": category, "valor": None,
                     "status": "revisao_necessaria", "gap_reason": "Regra ainda não publicada."}
         archived = archived_document_ids(db, contract.id)
+        evidence = exclude_archived_sources(current.evidence_json, archived)
         result = {
             "contrato": contract.code,
             "categoria": category,
             "valor": current.value_json,
             "status": current.status if not isinstance(current, Publication) else "publicado",
             "gap_reason": getattr(current, "gap_reason", None),
-            "evidence": exclude_archived_sources(current.evidence_json, archived),
+            "evidence": evidence,
             "ignored": exclude_archived_sources(getattr(current, "ignored_json", []), archived),
-            "calculation": getattr(current, "calculation_json", None),
+            "calculation": _agent_calculation(db, current.calculation_json, evidence),
             "atualizacao_em_revisao": bool(pending),
         }
         if client and pending:
@@ -294,7 +320,8 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
         } for row in result]
         if not client:
             findings = db.query(Finding).filter_by(contract_id=contract.id).order_by(Finding.created_at.desc()).all()
-            history.extend({"categoria": row.category, "valor": row.value_json,
+            history.extend({"categoria": row.category,
+                            "valor": None if row.gap_reason == SECURITY_ALERT_REASON else row.value_json,
                             "status": row.status, "gap_reason": row.gap_reason} for row in findings)
         return history
     raise HTTPException(status_code=400, detail="Ferramenta desconhecida.")
@@ -413,6 +440,7 @@ def _citation_from_database(db, user, evidence_id, *, company_ids=None):
         company_ids = assigned_company_ids(db, user)
     document = db.query(Document).join(Contract).filter(
         Document.id == document_id, Document.archived_at.is_(None),
+        Document.alerta_seguranca.is_(None),
         Contract.archived_at.is_(None), Document.company_id == Contract.company_id,
         Contract.company_id.in_(company_ids),
     ).first()
