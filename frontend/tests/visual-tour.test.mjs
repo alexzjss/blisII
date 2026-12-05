@@ -6,6 +6,50 @@ import { chromium, expect } from "@playwright/test";
 const origin = process.env.KLAUZ_TOUR_TEST_URL;
 const screenshots = process.env.KLAUZ_TOUR_SCREENSHOTS;
 const captures = { 4: "01-fonte-inicial", 8: "02-envio-em-lote", 10: "03-comparacao", 19: "04-resposta-publicada" };
+const storageKey = "klauz-visual-tour";
+
+function reviewCase(name, run) {
+  test(name, { skip: !origin, timeout: 30_000 }, async () => {
+    assert.match(new URL(origin).hostname, /^(localhost|127\.0\.0\.1)$/);
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: "reduce" });
+      await run(page);
+    } finally {
+      await browser.close();
+    }
+  });
+}
+
+reviewCase("sair da sessão cancela o tour mesmo durante uma troca de perfil", async (page) => {
+  await page.request.post(origin + "/api/auth/login", { data: { email: "helena@klauz.demo", password: "klauz2026" } });
+  await page.goto(origin + "/inicio");
+  const logout = page.locator(".workspace-sidebar").getByRole("button", { name: "Sair", exact: true });
+  await expect(logout).toBeVisible();
+  let releaseLogin;
+  const held = new Promise((resolve) => { releaseLogin = resolve; });
+  let loginCalls = 0;
+  await page.route("**/api/auth/login", async (route) => {
+    loginCalls++;
+    await held;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Iniciar demonstração", exact: true }).click();
+  await page.getByRole("button", { name: "Restaurar e iniciar" }).click();
+  await expect.poll(() => loginCalls).toBe(1);
+  try {
+    await logout.click();
+    await expect.poll(() => page.evaluate((key) => sessionStorage.getItem(key), storageKey)).toBe(null);
+  } finally {
+    releaseLogin();
+  }
+  await expect(page).toHaveURL(origin + "/login");
+  assert.equal((await page.request.get(origin + "/api/me")).status(), 401);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Iniciar demonstração", exact: true })).toBeVisible();
+  await expect(page.locator(".tour-card")).toHaveCount(0);
+  assert.equal(loginCalls, 1);
+});
 
 test("o roteiro visual percorre a carteira local sem intervenção depois do início", { skip: !origin, timeout: 240_000 }, async () => {
   assert.match(new URL(origin).hostname, /^(localhost|127\.0\.0\.1)$/);

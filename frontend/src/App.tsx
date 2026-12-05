@@ -97,6 +97,7 @@ function App() {
   return <>
     <div className="app-shell" key={session.data.id} data-session-user={session.data.id}>
       <Header user={session.data} onTour={tour.onStart} onLogout={async () => {
+        await tour.stop();
         await api("/auth/logout", { method: "POST" });
         setSignedOut(true);
         queryClient.clear();

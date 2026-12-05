@@ -51,6 +51,8 @@ export function useVisualTour(onLogin: (user: User) => void) {
   locationRef.current = location;
   const context = useRef<TourContext>();
   const lifetime = useRef<AbortController>();
+  const activeStep = useRef<AbortController>();
+  const pendingLogin = useRef<Promise<User>>();
   const logged = useRef<string>();
   const executed = useRef(new Set<number>());
   const index = state?.index ?? -1;
@@ -64,11 +66,15 @@ export function useVisualTour(onLogin: (user: User) => void) {
       return next;
     });
   }, []);
-  const stop = () => {
+  const stop = async () => {
+    activeStep.current?.abort();
     lifetime.current?.abort();
     closeTourDialogs();
+    setConfirm(false);
     setState(null);
     persist(null);
+    // Let any in-flight cookie write finish before the workspace clears the cookie.
+    await pendingLogin.current?.catch(() => undefined);
   };
   function start() {
     lifetime.current?.abort();
@@ -97,6 +103,7 @@ export function useVisualTour(onLogin: (user: User) => void) {
   useEffect(() => {
     if (!step || complete) return;
     const controller = new AbortController();
+    activeStep.current = controller;
     setPhase("loading");
     setTarget(null);
     setNote("");
@@ -112,9 +119,12 @@ export function useVisualTour(onLogin: (user: User) => void) {
       }
       const c = context.current;
       if (logged.current !== step.perfil) {
-        const user = await api<User>("/auth/login", { ...jsonPost({ email: demoEmails[step.perfil], password: "klauz2026" }), signal });
+        const login = api<User>("/auth/login", jsonPost({ email: demoEmails[step.perfil], password: "klauz2026" }));
+        pendingLogin.current = login;
+        const user = await login.finally(() => { if (pendingLogin.current === login) pendingLogin.current = undefined; });
         if (signal.aborted) return;
         await cache.cancelQueries();
+        if (signal.aborted) return;
         cache.removeQueries({ predicate: (entry) => entry.queryKey[0] !== "me" });
         onLoginRef.current(user);
         const deadline = Date.now() + 5000;
@@ -178,7 +188,7 @@ export function useVisualTour(onLogin: (user: User) => void) {
       </div>
     </Spotlight>}
   </>;
-  return { overlay, onStart: () => setConfirm(true), previews: state?.data.previews };
+  return { overlay, onStart: () => setConfirm(true), previews: state?.data.previews, stop };
 }
 
 function StartConfirmation({ start, close }: { start: () => void; close: () => void }) {
