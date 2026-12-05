@@ -28,6 +28,9 @@ class ReadOnlyTests(unittest.TestCase):
                          "/findings/1/publish", "/agent/ask"):
                 with self.subTest(path=path), self.assertRaisesRegex(AssertionError, "Read-only mode blocked"):
                     api.request(path, method="POST")
+            for method, path in (("PATCH", "/contracts/1"), ("DELETE", "/contracts/1"), ("DELETE", "/documents/1")):
+                with self.subTest(method=method, path=path), self.assertRaisesRegex(AssertionError, "Read-only mode blocked"):
+                    api.request(path, method=method, optional=True)
             send.assert_not_called()
 
 
