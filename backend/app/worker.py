@@ -24,14 +24,13 @@ from .models import (
     Finding,
     Publication,
 )
-from .resolver import resolve
+from .resolver import SECURITY_ALERT_REASON, resolve
 from .storage import storage_backend
 
 logger = logging.getLogger(__name__)
 _thread = None
 _stop = threading.Event()
 NO_TEXT_ERROR = "PDF sem texto selecionável — envie um PDF com texto ou cadastre manualmente"
-SECURITY_ALERT_REASON = "Possível instrução maliciosa no documento"
 _INJECTION_PATTERNS = (
     re.compile(r"\bignore\s+(?:(?:todas|all)\s+)?(?:(?:as|the|previous)\s+)?"
                r"(?:regras|rules|instrucoes|instructions)\b"),
@@ -52,9 +51,17 @@ def detect_prompt_injection(pages):
 
 def enforce_security_review(findings, alert_document_ids):
     alert_document_ids = {str(document_id) for document_id in alert_document_ids}
+    alerted_sources = {
+        item["id"]
+        for finding in findings
+        for item in finding.get("evidence_json") or []
+        if item.get("id") and str(item.get("document_id")) in alert_document_ids
+    }
     for finding in findings:
         evidence = finding.get("evidence_json") or []
-        if any(str(item.get("document_id")) in alert_document_ids for item in evidence):
+        calculation = finding.get("calculation_json") or {}
+        if (any(str(item.get("document_id")) in alert_document_ids for item in evidence)
+                or alerted_sources.intersection(calculation.get("evidence_ids") or [])):
             finding["status"] = "revisao_necessaria"
             finding["gap_reason"] = SECURITY_ALERT_REASON
     return findings
@@ -206,7 +213,8 @@ def process_document(document_id):
             return
         document.processing_status = "concluido"
         db.flush()
-        populate_metadata(db, contract, document, pages)
+        if not document.alerta_seguranca:
+            populate_metadata(db, contract, document, pages)
         _audit_processing(db, document)
         _analyze_contract(db, contract, model_id, usage)
     except Exception as exc:

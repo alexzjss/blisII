@@ -23,6 +23,7 @@ from .models import (
     Publication,
     Supplier,
 )
+from .resolver import SECURITY_ALERT_REASON
 from .security import archived_document_ids, assigned_company_ids, exclude_archived_sources
 from .verification import verify_answer
 
@@ -83,6 +84,7 @@ def _search_documents(db, user, company_ids, query, contract_query=None):
         .filter(
             Contract.company_id.in_(company_ids), Document.company_id == Contract.company_id,
             Contract.archived_at.is_(None), Document.archived_at.is_(None),
+            Document.alerta_seguranca.is_(None),
         )
     )
     if user.role == "cliente":
@@ -213,7 +215,7 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
                             Finding.run_id == latest_run.id if latest_run else Finding.run_id.is_(None),
                         ).first()
                     )
-                    if finding:
+                    if finding and finding.gap_reason != SECURITY_ALERT_REASON:
                         current = finding
                 pending = db.query(Finding).filter(
                     Finding.contract_id == contract.id,
@@ -256,7 +258,8 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
                     Finding.run_id == latest_run.id if latest_run else Finding.run_id.is_(None),
                 ).first()
             )
-            current = finding or publication
+            if finding and finding.gap_reason != SECURITY_ALERT_REASON:
+                current = finding
         if current is None:
             return {"contrato": contract.code, "categoria": category, "valor": None,
                     "status": "revisao_necessaria", "gap_reason": "Regra ainda não publicada."}
@@ -286,7 +289,8 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
         } for row in result]
         if not client:
             findings = db.query(Finding).filter_by(contract_id=contract.id).order_by(Finding.created_at.desc()).all()
-            history.extend({"categoria": row.category, "valor": row.value_json,
+            history.extend({"categoria": row.category,
+                            "valor": None if row.gap_reason == SECURITY_ALERT_REASON else row.value_json,
                             "status": row.status, "gap_reason": row.gap_reason} for row in findings)
         return history
     raise HTTPException(status_code=400, detail="Ferramenta desconhecida.")
@@ -405,6 +409,7 @@ def _citation_from_database(db, user, evidence_id, *, company_ids=None):
         company_ids = assigned_company_ids(db, user)
     document = db.query(Document).join(Contract).filter(
         Document.id == document_id, Document.archived_at.is_(None),
+        Document.alerta_seguranca.is_(None),
         Contract.archived_at.is_(None), Document.company_id == Contract.company_id,
         Contract.company_id.in_(company_ids),
     ).first()

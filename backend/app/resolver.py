@@ -17,6 +17,7 @@ CATEGORIES = (
 )
 CONFLICT_SENSITIVE = {"vigencia", "renovacao", "aviso_nao_renovacao"}
 OCR_REVIEW_REASON = "Texto obtido por OCR — conferir com o original antes de publicar"
+SECURITY_ALERT_REASON = "Possível instrução maliciosa no documento"
 MISSING_CLAUSE = (
     "Cláusula não localizada nos documentos formalizados — ausência de cláusula "
     "localizada não significa inexistência da obrigação."
