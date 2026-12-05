@@ -85,19 +85,22 @@ def _search_documents(db, user, company_ids, query, contract_query=None):
             Contract.archived_at.is_(None), Document.archived_at.is_(None),
         )
     )
+    client_publication_sources = set()
     if user.role == "cliente":
-        published_ids = {
-            str(e.get("document_id"))
+        client_publication_sources = {
+            (publication.contract_id, int(evidence["document_id"]))
             for publication in db.query(Publication).join(Contract).filter(
                 Contract.company_id.in_(company_ids), Contract.archived_at.is_(None),
                 Publication.status.in_(("publicado", "historico")),
             )
-            for e in publication.evidence_json or []
+            for evidence in publication.evidence_json or []
+            if isinstance(evidence, dict) and str(evidence.get("document_id", "")).isdigit()
         }
+        published_ids = {document_id for _, document_id in client_publication_sources}
         clauses = clauses.filter(
             Document.company_id == user.company_id,
             Document.visibility == "compartilhado",
-            Document.id.in_([int(value) for value in published_ids if value.isdigit()]),
+            Document.id.in_(published_ids),
         )
     if contract_query:
         contract = _contract(db, company_ids, str(contract_query))
@@ -105,6 +108,11 @@ def _search_documents(db, user, company_ids, query, contract_query=None):
 
     matches = []
     for clause, document in clauses.all():
+        if (
+            user.role == "cliente"
+            and (document.contract_id, document.id) not in client_publication_sources
+        ):
+            continue
         title_words = set(_search_words(document.title))
         clause_words = set(_search_words(clause.text))
         available_words = title_words | clause_words
@@ -126,7 +134,7 @@ def _search_documents(db, user, company_ids, query, contract_query=None):
         str(evidence.get("document_id"))
         for publication in db.query(Publication).filter(
             Publication.contract_id.in_(contract_ids),
-            Publication.status == "publicado",
+            Publication.status.in_(("publicado", "historico")),
         ).all()
         for evidence in publication.evidence_json or []
     }

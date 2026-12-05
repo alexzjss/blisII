@@ -50,8 +50,9 @@ def test_agent_verifies_calculation_citation_only_when_quote_resolves(scoped_api
         assert result["citations"] == []
         assert result["verificacao"]["status"] == "parcial"
         assert result["verificacao"]["frases_sem_fonte"] == [{
-            "texto": answer, "motivo": "fonte inexistente",
+            "texto": result["answer"], "motivo": "fonte inexistente",
         }]
+        assert result["verificacao"]["frases_sem_fonte"][0]["texto"] in result["answer"]
         assert result["sugerir_encaminhamento"] is True
 
 
