@@ -180,6 +180,12 @@ class Demo:
         result = self.users["admin"].request("/admin/reset-demo", method="POST")
         expect_values("reset response", result, {"status": "ok", "contracts": len(DATASET["contracts"])})
 
+    def restore(self):
+        self.reset()
+        self.inventory()
+        for code, entry in DATASET["expected"].items():
+            self.baseline(code, entry)
+
     def portfolio(self, api, company):
         rows = api.request(f"/companies/{self.company_ids[company]}/contracts")
         codes = sorted(row["code"] for row in DATASET["contracts"] if row["company_key"] == company)
@@ -461,9 +467,15 @@ class Demo:
                 break
             check("quality evaluation completed before timeout", time.monotonic() < deadline, result["id"])
             time.sleep(3)
+        totals = {"resolver": "acertos", "citacoes": "validas", "agente": "acertos", "isolamento": "bloqueios"}
+        print("Qualidade: " + json.dumps({
+            "id": result["id"], "status": result["status"], "duracao_s": result.get("duracao_s"),
+            "modelo": result.get("modelo"), "erro": result.get("erro"),
+            **{section: [result[section][count], result[section]["total"]] for section, count in totals.items()},
+            "agente_status": result["agente"].get("status"),
+        }, ensure_ascii=False), flush=True)
         equal("quality evaluation completed", result["status"], "concluida")
         check("duration and model are provided", result["duracao_s"] >= 0 and result["modelo"], result["modelo"])
-        totals = {"resolver": "acertos", "citacoes": "validas", "agente": "acertos", "isolamento": "bloqueios"}
         for section, count in totals.items():
             data = result[section]
             check(f"valid score range for {section}", 0 <= data[count] <= data["total"] and data["total"] > 0, data[count])
@@ -889,7 +901,7 @@ def main():
         run("[9] Contract create, edit and delete; authorized PDF upload and deletion",
             demo.contract_crud, ready=inventory, bedrock=True, writes=True)
     finally:
-        run("admin reset after (Bedrock on cache miss)", demo.reset, ready=has_admin, writes=True)
+        run("admin reset after and verify all initial portfolios", demo.restore, ready=has_admin, writes=True)
     print("Summary: " + ", ".join(f"{results.count(status)} {status}" for status in ("PASS", "FAIL", "SKIP")))
     return int("FAIL" in results)
 
