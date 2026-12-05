@@ -74,9 +74,27 @@ def test_external_law_results_are_compact_and_citable():
     citation = result[0]
     assert citation["id"] == "lei:lei_no_10_406_2002:art_421"
     assert citation["norma"] == "Lei nº 10.406/2002"
+    assert citation["artigo"] == "Art. 421"
     assert citation["trecho"] == (
         "A liberdade contratual será exercida nos limites da função social."
     )
     assert citation["external"] is True
     assert citation["source"] == "Basaltu"
     assert citation["link"] == "https://example.test/lei"
+
+
+def test_external_precedent_results_only_include_returned_labels():
+    result = _compact_external_results([{
+        "ementa": "Recurso especial",
+        "trecho": "Trecho do precedente.",
+        "tribunal": "STJ",
+        "numero": "REsp 123",
+    }], "precedentes")
+    assert result[0]["tribunal"] == "STJ"
+    assert result[0]["numero"] == "REsp 123"
+
+    result_without_labels = _compact_external_results([{
+        "trecho": "Trecho sem identificação retornada.",
+    }], "precedentes")
+    assert "tribunal" not in result_without_labels[0]
+    assert "numero" not in result_without_labels[0]

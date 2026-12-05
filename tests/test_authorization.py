@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 import pytest
@@ -6,7 +7,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from backend.app.agent import execute_tool
+from backend.app.agent import (
+    _citation_from_database,
+    _citation_index,
+    _complete_citation,
+    execute_tool,
+)
 from backend.app.db import Base, get_db
 from backend.app.main import create_app
 from backend.app.models import (
@@ -14,6 +20,7 @@ from backend.app.models import (
     Company,
     Contract,
     Document,
+    DocumentFact,
     Finding,
     LawyerAssignment,
     Publication,
@@ -77,6 +84,24 @@ def scoped_api():
         uploaded_by=lawyer.id, processing_status="concluido",
     )
     db.add_all([doc_a, doc_b_internal, doc_b_shared])
+    db.flush()
+    db.add_all([
+        DocumentFact(
+            document_id=doc_a.id, category="aviso_nao_renovacao",
+            value_json={"dias": 30}, quote="aviso de trinta dias",
+            page=1, clause_ref="Cláusula 2", quote_verified=True,
+        ),
+        DocumentFact(
+            document_id=doc_b_internal.id, category="aviso_nao_renovacao",
+            value_json={"dias": 15}, quote="prazo interno de quinze dias",
+            page=1, clause_ref="Cláusula 2", quote_verified=True,
+        ),
+        DocumentFact(
+            document_id=doc_b_shared.id, category="aviso_nao_renovacao",
+            value_json={"dias": 30}, quote="prazo de trinta dias",
+            page=1, clause_ref="Cláusula 2", quote_verified=True,
+        ),
+    ])
     db.flush()
     run_a = AnalysisRun(contract_id=contract_a.id, seq=1, status="concluido")
     run_b = AnalysisRun(contract_id=contract_b.id, seq=1, status="concluido")
@@ -284,17 +309,61 @@ def test_agent_api_uses_authenticated_company_scope(scoped_api, monkeypatch):
 
     fake = FakeBedrock()
     monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: fake)
-    client, _, _, _ = scoped_api
+    client, _, ids, _ = scoped_api
     response = client.post("/api/agent/ask", json={"question": "Liste minha carteira."})
     assert response.status_code == 200
     body = response.json()
     assert body["trace"][0]["result"][0]["code"] == "CT-HOR-001"
-    citation_ids = [item["id"] for item in body["citations"]]
-    assert citation_ids == [
+    assert [item["id"] for item in body["citations"]] == [
         body["trace"][1]["result"]["evidence"][0]["id"],
         body["trace"][1]["result"]["calculation"]["evidence_ids"][0],
     ]
+    assert body["citations"][1] == {
+        "id": f"{ids['doc_b_shared']}:1:Cláusula 2",
+        "document_id": ids["doc_b_shared"],
+        "document_title": "Compartilhado B",
+        "document_kind": "contrato",
+        "page": 1,
+        "clause_ref": "Cláusula 2",
+        "quote": "prazo de trinta dias",
+        "quote_verified": True,
+    }
     assert "CT-AUR-001" not in str(body)
+
+
+def test_citation_index_resolves_calculation_ids_from_other_tool_results():
+    evidence_id = "4:1:Cláusula 2"
+    evidence = {
+        "id": evidence_id,
+        "document_id": 4,
+        "page": 1,
+        "quote": "prazo de quinze dias",
+    }
+    index = {}
+    required_ids = set()
+
+    _citation_index({"calculation": {"evidence_ids": [evidence_id, "missing"]}},
+                    index, required_ids)
+    _citation_index({"evidence": [evidence]}, index, required_ids)
+
+    assert index[evidence_id] == evidence
+    assert required_ids == {evidence_id, "missing"}
+    assert "missing" not in index
+    assert _complete_citation(index[evidence_id])
+    assert not _complete_citation({"id": "missing"})
+
+
+def test_database_calculation_citations_respect_client_source_access(scoped_api):
+    _, db, ids, client_b = scoped_api
+
+    shared_id = f"{ids['doc_b_shared']}:1:Cláusula 2"
+    internal_id = f"{ids['doc_b_internal']}:1:Cláusula 2"
+    foreign_id = f"{ids['doc_a']}:1:Cláusula 2"
+
+    assert _citation_from_database(db, client_b, shared_id)["document_id"] == ids["doc_b_shared"]
+    assert _citation_from_database(db, client_b, internal_id) is None
+    assert _citation_from_database(db, client_b, foreign_id) is None
+    assert _citation_from_database(db, client_b, "999:1:Cláusula 2") is None
 
 
 def test_agent_returns_no_foreign_contract_data(scoped_api, monkeypatch):
@@ -399,7 +468,13 @@ def test_agent_uses_basaltu_query_and_returns_external_citation(scoped_api, monk
                 }
             return {"output": {"message": message}}
 
-    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: FakeBedrock())
+    client_options = {}
+
+    def fake_bedrock_client(*args, **kwargs):
+        client_options.update(kwargs)
+        return FakeBedrock()
+
+    monkeypatch.setattr(boto3, "client", fake_bedrock_client)
     client, _, _, _ = scoped_api
     client.post("/api/auth/login", json={
         "email": "advogado@example.test", "password": "senha"
@@ -415,6 +490,11 @@ def test_agent_uses_basaltu_query_and_returns_external_citation(scoped_api, monk
         {"consulta": "prorrogação automática de contratos", "limite": 3, "resumido": True},
         8.0,
     )]
+    assert client_options["config"].retries == {
+        "max_attempts": 3,
+        "mode": "adaptive",
+    }
+    assert client_options["config"].read_timeout == 60
     assert body["citations"] == [{
         "id": "lei:lei_no_10_406_2002:art_421",
         "trecho": "A liberdade contratual será exercida nos limites da função social.",
@@ -422,7 +502,45 @@ def test_agent_uses_basaltu_query_and_returns_external_citation(scoped_api, monk
         "external": True,
         "source": "Basaltu",
         "norma": "Lei nº 10.406/2002",
+        "artigo": "Art. 421",
     }]
+
+
+def test_agent_logs_failure_with_tool_names(scoped_api, monkeypatch, caplog):
+    import boto3
+
+    from backend.app import agent
+
+    class FakeBedrock:
+        def converse(self, **kwargs):
+            return {"output": {"message": {
+                "role": "assistant",
+                "content": [{
+                    "toolUse": {
+                        "name": "pesquisar_legislacao",
+                        "toolUseId": "law-1",
+                        "input": {"consulta": "renovação automática"},
+                    }
+                }],
+            }}}
+
+    def fail_tool(*args, **kwargs):
+        raise RuntimeError("simulated tool failure")
+
+    monkeypatch.setattr(agent, "execute_tool", fail_tool)
+    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: FakeBedrock())
+    client, _, _, _ = scoped_api
+    client.post("/api/auth/login", json={
+        "email": "advogado@example.test", "password": "senha"
+    })
+    caplog.set_level(logging.ERROR, logger="backend.app.agent")
+
+    response = client.post("/api/agent/ask", json={"question": "Pesquise a base legal."})
+
+    assert response.status_code == 200
+    assert response.json()["answer"].startswith("IA indisponível")
+    assert "agent failure; tools_called=['pesquisar_legislacao']" in caplog.text
+    assert "simulated tool failure" in caplog.text
 
 
 def test_image_only_pdf_upload_is_queued_for_ocr(scoped_api, monkeypatch):

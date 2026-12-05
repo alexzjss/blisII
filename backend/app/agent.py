@@ -1,24 +1,37 @@
 import json
+import logging
 import os
 import re
 import time
 import unicodedata
 
+from botocore.config import Config
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from . import basaltu
-from .models import AgentTrace, AnalysisRun, Company, Contract, Finding, Publication, Supplier
+from .models import (
+    AgentTrace,
+    AnalysisRun,
+    Company,
+    Contract,
+    Document,
+    DocumentFact,
+    Finding,
+    Publication,
+    Supplier,
+)
 from .security import assigned_company_ids
 
 CATEGORIES = ("vigencia", "renovacao", "aviso_nao_renovacao", "rescisao", "limitacao_responsabilidade")
 FALLBACK = "IA indisponível no momento; os dados publicados continuam disponíveis abaixo."
+logger = logging.getLogger(__name__)
 
 TOOL_SPECS = [
     {"toolSpec": {"name": "listar_carteira", "description": "Lista a carteira permitida ao usuário.", "inputSchema": {"json": {"type": "object", "properties": {}, "required": []}}}},
     {"toolSpec": {"name": "consultar_regra", "description": "Consulta uma regra de contrato sob o escopo do usuário.", "inputSchema": {"json": {"type": "object", "properties": {"contrato": {"type": "string"}, "categoria": {"type": "string", "enum": list(CATEGORIES)}}, "required": ["contrato", "categoria"]}}}},
     {"toolSpec": {"name": "consultar_historico", "description": "Consulta publicações e histórico acessíveis do contrato.", "inputSchema": {"json": {"type": "object", "properties": {"contrato": {"type": "string"}}, "required": ["contrato"]}}}},
-    {"toolSpec": {"name": "pesquisar_legislacao", "description": "Pesquisa legislação ou precedentes para contextualização jurídica geral, sem substituir as regras do contrato.", "inputSchema": {"json": {"type": "object", "properties": {"consulta": {"type": "string"}, "tipo": {"type": "string", "enum": ["legislacao", "precedentes"], "default": "legislacao"}}, "required": ["consulta"]}}}},
+    {"toolSpec": {"name": "pesquisar_legislacao", "description": "Retorna trechos externos. Afirme apenas o conteúdo literal de trechos diretamente pertinentes e cite o ID retornado. Se forem tangenciais, diga que a pesquisa não encontrou regra específica e recomende análise jurídica; não use conhecimento próprio nem extrapole.", "inputSchema": {"json": {"type": "object", "properties": {"consulta": {"type": "string"}, "tipo": {"type": "string", "enum": ["legislacao", "precedentes"], "default": "legislacao"}}, "required": ["consulta"]}}}},
 ]
 
 
@@ -182,9 +195,9 @@ def _compact_external_results(result, tipo):
         if not isinstance(item, dict):
             continue
         norma = item.get("norma") or item.get("lei") or item.get("nome") or item.get("titulo")
-        artigo = item.get("artigo") or item.get("dispositivo") or item.get("art") or "geral"
-        tribunal = item.get("tribunal") or item.get("corte") or item.get("orgao") or "tribunal"
-        numero = item.get("numero") or item.get("processo") or item.get("numero_processo") or "referencia"
+        artigo = item.get("artigo") or item.get("dispositivo") or item.get("art")
+        tribunal = item.get("tribunal") or item.get("corte") or item.get("orgao")
+        numero = item.get("numero") or item.get("processo") or item.get("numero_processo")
         prefix = "prec" if tipo == "precedentes" else "lei"
         label = (
             item.get("rotulo") or item.get("titulo") or item.get("ementa")
@@ -212,12 +225,21 @@ def _compact_external_results(result, tipo):
             "external": True,
             "source": "Basaltu",
         }
-        row["rotulo" if prefix == "prec" else "norma"] = str(label or "Referência jurídica")
+        if prefix == "prec":
+            row["rotulo"] = str(label or "Referência jurídica")
+            if tribunal:
+                row["tribunal"] = str(tribunal)
+            if numero:
+                row["numero"] = str(numero)
+        else:
+            row["norma"] = str(norma or label or "Referência jurídica")
+            if artigo:
+                row["artigo"] = str(artigo)
         rows.append(row)
     return rows
 
 
-def _citation_index(value, index):
+def _citation_index(value, index, required_ids):
     if isinstance(value, dict):
         if value.get("external") is True and value.get("id"):
             index.setdefault(value["id"], value)
@@ -228,19 +250,79 @@ def _citation_index(value, index):
                     index.setdefault(item["id"], item)
         calculation = value.get("calculation")
         if isinstance(calculation, dict):
-            for evidence_id in calculation.get("evidence_ids", []) or []:
-                index.setdefault(evidence_id, {"id": evidence_id})
+            required_ids.update(
+                str(evidence_id) for evidence_id in calculation.get("evidence_ids", []) or []
+                if evidence_id
+            )
         for key, child in value.items():
             if key != "evidence":
-                _citation_index(child, index)
+                _citation_index(child, index, required_ids)
     elif isinstance(value, list):
         for child in value:
-            _citation_index(child, index)
+            _citation_index(child, index, required_ids)
+
+
+def _citation_from_database(db, user, evidence_id):
+    try:
+        document_id, page, clause_ref = evidence_id.split(":", 2)
+        document_id = int(document_id)
+        page = int(page)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    document = db.query(Document).filter_by(id=document_id).first()
+    if not document:
+        return None
+    if user.role == "cliente":
+        if document.company_id != user.company_id or document.visibility != "compartilhado":
+            return None
+        publications = db.query(Publication).filter_by(contract_id=document.contract_id).all()
+        cited_ids = {
+            str(evidence.get("document_id"))
+            for publication in publications
+            for evidence in publication.evidence_json or []
+        }
+        if str(document.id) not in cited_ids:
+            return None
+    elif document.company_id not in assigned_company_ids(db, user):
+        return None
+    fact = db.query(DocumentFact).filter_by(
+        document_id=document.id,
+        page=page,
+        clause_ref=clause_ref,
+    ).first()
+    if not fact:
+        return None
+    return {
+        "id": evidence_id,
+        "document_id": document.id,
+        "document_title": document.title,
+        "document_kind": document.kind,
+        "page": fact.page,
+        "clause_ref": fact.clause_ref,
+        "quote": fact.quote,
+        "quote_verified": fact.quote_verified,
+    }
+
+
+def _complete_citation(item):
+    return bool(
+        item
+        and item.get("id")
+        and (
+            item.get("external") is True
+            or (
+                item.get("document_id") is not None
+                and item.get("page") is not None
+                and isinstance(item.get("quote"), str)
+            )
+        )
+    )
 
 
 def ask_agent(db: Session, user, question, contract_id=None):
     started = time.monotonic()
     tool_calls = []
+    tools_called = []
     fallback = {"answer": FALLBACK, "citations": [], "trace": [], "suggest_question": True}
     try:
         prompt_name = "agent_cliente.md" if user.role == "cliente" else "agent_advogado.md"
@@ -259,7 +341,14 @@ def ask_agent(db: Session, user, question, contract_id=None):
         import boto3
 
         model_id = os.getenv("BEDROCK_MODEL_ID", "us.anthropic.claude-sonnet-4-5-20250929-v1:0")
-        client = boto3.client("bedrock-runtime", region_name=os.getenv("AWS_REGION", "us-east-1"))
+        client = boto3.client(
+            "bedrock-runtime",
+            region_name=os.getenv("AWS_REGION", "us-east-1"),
+            config=Config(
+                retries={"max_attempts": 3, "mode": "adaptive"},
+                read_timeout=60,
+            ),
+        )
         messages = [{"role": "user", "content": [{"text": question}]}]
         for _ in range(5):
             response = client.converse(
@@ -275,6 +364,7 @@ def ask_agent(db: Session, user, question, contract_id=None):
                 use = block.get("toolUse")
                 if not use:
                     continue
+                tools_called.append(use.get("name"))
                 args = use.get("input", {})
                 try:
                     result = execute_tool(db, user, use["name"], args)
@@ -291,18 +381,27 @@ def ask_agent(db: Session, user, question, contract_id=None):
             if not tool_results:
                 answer = "".join(block.get("text", "") for block in assistant.get("content", []))
                 citation_index = {}
+                required_ids = set()
                 for call in tool_calls:
-                    _citation_index(call.get("result"), citation_index)
+                    _citation_index(call.get("result"), citation_index, required_ids)
+                for evidence_id in required_ids.difference(citation_index):
+                    citation = _citation_from_database(db, user, evidence_id)
+                    if citation:
+                        citation_index[evidence_id] = citation
                 citations = []
                 for evidence_id in re.findall(r"\[\[fonte:([^\]]+)\]\]", answer):
                     item = citation_index.get(evidence_id)
-                    if item and evidence_id not in {row["id"] for row in citations}:
+                    if _complete_citation(item) and evidence_id not in {row["id"] for row in citations}:
                         citations.append(item)
                 return _persist_trace(db, user, contract_id, question, answer, tool_calls, model_id,
                                       time.monotonic() - started, citations)
             messages.append({"role": "user", "content": tool_results})
         raise RuntimeError("Limite de chamadas de ferramenta atingido.")
     except Exception:
+        logger.exception(
+            "agent failure; tools_called=%s",
+            tools_called,
+        )
         db.rollback()
         return _persist_trace(db, user, contract_id, question, FALLBACK, tool_calls, None,
                               time.monotonic() - started, [], suggest=True)
