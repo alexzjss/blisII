@@ -143,13 +143,13 @@ def test_end_date_override_uses_existing_recalculation_and_reset(seeded_api):
             assert db.get(Contract, contract_id).end_date == base
             assert "end_date" not in db.get(Contract, contract_id).date_overrides
         assert admin.post(path, json=_payload("2027-07-01", "inicio_vigencia")).status_code == 201
-            assert admin.put("/api/alertas/config", json=_config()).status_code == 200
-            assert admin.post("/api/admin/reset-demo").status_code == 200
-            with factory() as db:
-                seeded_override = db.query(DateOverride).one()
-                assert db.get(Contract, seeded_override.contract_id).code == "CT-AUR-002"
-                assert db.query(AlertConfig).count() == 2
-                assert db.get(Contract, contract_id).end_date == base
+        assert admin.put("/api/alertas/config", json=_config()).status_code == 200
+        assert admin.post("/api/admin/reset-demo").status_code == 200
+        with factory() as db:
+            seeded_override = db.query(DateOverride).one()
+            assert db.get(Contract, seeded_override.contract_id).code == "CT-AUR-002"
+            assert db.query(AlertConfig).count() == 2
+            assert db.get(Contract, contract_id).end_date == base
 
 
 def test_revoke_restores_date_extracted_while_manual_override_was_active(seeded_api):
