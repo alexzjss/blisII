@@ -15,6 +15,7 @@ from .extraction import extract_and_save
 from .models import (
     AnalysisRun,
     AmendmentLink,
+    AuditEvent,
     Contract,
     Document,
     DocumentFact,
@@ -120,6 +121,22 @@ def extract_document_pages(content, textract_client=None):
     return ocr_pages, True
 
 
+def _audit_processing(db, document):
+    data = {
+        "contract_id": document.contract_id,
+        "status": document.processing_status,
+        "facts": db.query(func.count(DocumentFact.id)).filter_by(document_id=document.id).scalar(),
+        "ocr": bool(document.ocr),
+    }
+    security_alert = getattr(document, "alerta_seguranca", None)
+    if security_alert:
+        data["alerta_seguranca"] = security_alert
+    db.add(AuditEvent(
+        entity="document", entity_id=document.id, action="processamento", actor_id=None,
+        data_json=data,
+    ))
+
+
 def process_document(document_id):
     db = SessionLocal()
     try:
@@ -147,6 +164,7 @@ def process_document(document_id):
         document.processing_status = "concluido"
         db.flush()
         populate_metadata(db, contract, document, pages)
+        _audit_processing(db, document)
         _analyze_contract(db, contract, model_id, usage)
     except Exception as exc:
         db.rollback()
@@ -154,6 +172,7 @@ def process_document(document_id):
         if failed:
             failed.processing_status = "erro"
             failed.processing_error = str(exc)
+            _audit_processing(db, failed)
             db.commit()
         logger.exception("Falha ao processar documento %s", document_id)
     finally:
