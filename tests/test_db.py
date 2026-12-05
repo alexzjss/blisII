@@ -14,6 +14,7 @@ def test_create_tables_migrates_document_security_columns():
         columns = {column["name"] for column in inspect(engine).get_columns("documents")}
         assert "ocr" in columns
         assert "alerta_seguranca" in columns
+        assert "effective_date_override" in columns
     finally:
         engine.dispose()
 

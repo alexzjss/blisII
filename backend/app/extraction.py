@@ -216,7 +216,7 @@ def extract_and_save(db, document, page_texts):
         if mismatches else None
     )
     effective_date = details.get("data_vigencia")
-    if effective_date:
+    if effective_date and not document.effective_date_override:
         document.effective_date = date.fromisoformat(effective_date)
     document.amendment_number = details.get("numero_aditivo")
     document.documents_referenced = extracted.get("documentos_referenciados", [])

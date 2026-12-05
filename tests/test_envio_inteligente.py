@@ -11,9 +11,9 @@ from threading import Event
 import pytest
 from reportlab.pdfgen import canvas
 
-from backend.app import extraction
+from backend.app import extraction, worker
 from backend.app.classification_cache import TTL_SECONDS
-from backend.app.models import AuditEvent, Contract, Document, Supplier
+from backend.app.models import AmendmentLink, AuditEvent, Contract, Document, Supplier
 from backend.app.routes_documentos import PROMPT
 from backend.app.storage import LocalStorage, storage_backend
 from backend.app.worker import SECURITY_ALERT_REASON
@@ -260,3 +260,41 @@ def test_new_contract_confirmation_keeps_event_loop_responsive(demo, monkeypatch
         finally:
             finish.set()
         assert confirmation.result(timeout=5).status_code == 200
+
+
+@pytest.mark.parametrize(("smart_upload", "informed_date", "expected_date"), [
+    (True, "2026-12-20", date(2026, 12, 20)),
+    (False, "2026-12-20", date(2026, 12, 20)),
+    (True, None, date(2026, 12, 1)),
+])
+def test_worker_preserves_informed_amendment_date(demo, contracts, monkeypatch,
+                                                 smart_upload, informed_date, expected_date):
+    api, factory, _, _, lawyer, *_ = demo
+    local, _ = contracts
+    filename, content = demo_pdf("alfa-aditivo-1.pdf")
+    stub_bedrock(monkeypatch)
+    monkeypatch.setattr(extraction, "_load_seed_fixture", lambda _: None)
+    monkeypatch.setattr(extraction, "_call_extractor", lambda _: ({
+        "documento": {"tipo": "aditivo", "formalizado": True, "data_vigencia": "2026-12-01"},
+    }, {}))
+    if smart_upload:
+        item, = classify(api, lawyer, (filename, content)).json()
+        response = api.post("/api/documents/confirmar", headers=auth(lawyer), json={"itens": [{
+            "sha256": item["sha256"], "contrato_id": local.id, "tipo": "aditivo", "formalizado": True,
+            "visibilidade": "interno", "vigencia_inicio": informed_date,
+        }]})
+        document_id = response.raise_for_status().json()[0]["document_id"]
+    else:
+        response = api.post(f"/api/contracts/{local.id}/documents", headers=auth(lawyer),
+                            files={"file": (filename, content, "application/pdf")}, data={
+                                "kind": "aditivo", "formal_status": "formalizado", "effective_date": informed_date,
+                            })
+        document_id = response.raise_for_status().json()["id"]
+
+    worker.process_document(document_id)
+
+    with factory() as db:
+        document = db.get(Document, document_id)
+        assert document.processing_status == "concluido"
+        assert document.effective_date == expected_date
+        assert db.query(AmendmentLink).filter_by(document_id=document_id).one().effective_date == expected_date

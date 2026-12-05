@@ -42,6 +42,7 @@ def enqueue_upload(db, user, contract, file, kind, formal_status, effective_date
     doc = Document(
         contract_id=contract.id, company_id=contract.company_id, kind=kind,
         title=filename, formal_status=formal_status, effective_date=effective_date,
+        effective_date_override=effective_date is not None,
         sha256=sha, storage_key=key, filename=filename, pages=pages,
         visibility=visibility if visibility in ("interno", "compartilhado") else "interno",
         uploaded_by=user.id, processing_status="erro" if invalid_reason else "pendente",

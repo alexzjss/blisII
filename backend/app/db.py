@@ -46,6 +46,7 @@ def create_tables(target_engine=None):
             "alerta_seguranca": "TEXT",
             "archived_at": timestamp,
             "populate_contract": "BOOLEAN",
+            "effective_date_override": f"BOOLEAN NOT NULL DEFAULT {'FALSE' if postgres else '0'}",
         }.items():
             if name not in documents:
                 connection.execute(text(f"ALTER TABLE documents ADD COLUMN {name} {definition}"))
