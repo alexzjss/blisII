@@ -20,6 +20,7 @@ from .models import (
     Document,
     DocumentFact,
     Finding,
+    NegotiationRecord,
     Publication,
     Supplier,
 )
@@ -325,7 +326,20 @@ def execute_tool(db: Session, user, name, args, *, company_ids=None):
             history.extend({"categoria": row.category,
                             "valor": None if row.gap_reason == SECURITY_ALERT_REASON else row.value_json,
                             "status": row.status, "gap_reason": row.gap_reason} for row in findings)
-        return history
+        negotiations = db.query(NegotiationRecord).filter_by(
+            contract_id=contract.id, archived_at=None
+        ).order_by(NegotiationRecord.occurred_on.asc(), NegotiationRecord.id.asc()).all()
+        return {
+            "historico": history,
+            "negociacao": [
+                {
+                    "data": row.occurred_on.isoformat(), "kind": row.kind,
+                    "resumo": row.content[:300], "formalizado": False,
+                }
+                for row in negotiations
+                if not client or row.visibility == "compartilhado"
+            ],
+        }
     raise HTTPException(status_code=400, detail="Ferramenta desconhecida.")
 
 

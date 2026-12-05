@@ -10,7 +10,7 @@ from backend.app import seed, worker
 from backend.app.agent import execute_tool
 from backend.app.db import create_tables, get_db, make_engine
 from backend.app.main import create_app
-from backend.app.models import AnalysisRun, AuditEvent, Company, Contract, Document, LawyerAssignment, Supplier, User
+from backend.app.models import AnalysisRun, AuditEvent, Company, Contract, Document, LawyerAssignment, NegotiationRecord, Supplier, User
 from backend.app.security import create_token
 
 
@@ -69,6 +69,7 @@ def test_create_edit_and_archive_respect_roles_and_company(demo):
     contract = first.json()
     assert contract["code"] == "CT-AUR-001"
     assert contract["documents"] == []
+    assert contract["stage"] == "cadastro"
     second = api.post("/api/contracts", headers=auth(lawyer), data={"company_id": aurora.id}).json()
     assert second["code"] == "CT-AUR-002"
     duplicate = api.post("/api/contracts", headers=auth(lawyer),
@@ -76,6 +77,7 @@ def test_create_edit_and_archive_respect_roles_and_company(demo):
     assert duplicate.status_code == 409
     other = create_with_pdf(api, admin, horizonte.id, code=contract["code"], supplier=contract["supplier"])
     assert other.status_code == 201
+    assert other.json()["stage"] == "vigente"
     other_id = other.json()["id"]
     other_doc_id = other.json()["documents"][0]["id"]
     path = f"/api/contracts/{contract['id']}"
@@ -169,6 +171,75 @@ def test_date_edit_recomputes_seed_deadlines_and_reset_restores_archived_rows(de
     assert original_document in {doc["id"] for doc in restored["documents"]}
     with factory() as db:
         assert db.get(Contract, replacement.json()["id"]) is None
+
+
+def test_seed_dashboard_value_stages_negotiations_and_timeline(demo):
+    api, factory, _, _, _, admin, _ = demo
+    assert api.post("/api/admin/reset-demo", headers=auth(admin)).status_code == 200
+    with factory() as db:
+        lawyer = db.query(User).filter_by(email="helena@klauz.demo").one()
+        aurora_client = db.query(User).filter_by(email="compras@aurora.demo").one()
+        horizon_client = db.query(User).filter_by(email="juridico@horizonte.demo").one()
+        alfa = db.query(Contract).filter_by(code="CT-AUR-001", archived_at=None).one()
+        zeta = db.query(Contract).filter_by(code="CT-AUR-006", archived_at=None).one()
+        teta = db.query(Contract).filter_by(code="CT-AUR-008", archived_at=None).one()
+        alfa_doc = db.query(Document).filter_by(contract_id=alfa.id, archived_at=None).first()
+        horizon_doc = db.query(Document).join(Contract).filter(
+            Contract.code == "CT-HOR-001", Document.archived_at.is_(None)
+        ).first()
+        assert db.query(NegotiationRecord).filter_by(contract_id=alfa.id).count() == 3
+        alfa_id, alfa_doc_id = alfa.id, alfa_doc.id
+        zeta_id, teta_id, horizon_doc_id = zeta.id, teta.id, horizon_doc.id
+    panel = api.get("/api/painel", headers=auth(lawyer))
+    assert panel.status_code == 200
+    assert {row["nome"] for row in panel.json()["empresas"]} == {"Aurora Varejo S.A.", "Construtora Horizonte Ltda."}
+    assert api.get("/api/painel", headers=auth(aurora_client)).status_code == 403
+    metrics = api.get("/api/valor", headers=auth(lawyer)).json()
+    assert metrics["contratos_monitorados"] == 11
+    assert metrics["documentos_analisados"] == 14
+    assert metrics["citacoes_verificadas"] > 0
+    client_metrics = api.get("/api/valor", headers=auth(aurora_client)).json()
+    assert client_metrics["contratos_monitorados"] < metrics["contratos_monitorados"]
+    timeline = api.get(f"/api/contracts/{alfa_id}/linha-do-tempo", headers=auth(lawyer)).json()
+    dates = [event["data"] for event in timeline["eventos"]]
+    assert dates == sorted(dates)
+    client_timeline = api.get(f"/api/contracts/{alfa_id}/linha-do-tempo", headers=auth(aurora_client)).json()
+    client_records = [event for event in client_timeline["eventos"] if event["tipo"] == "negociacao"]
+    assert len(client_records) == 2
+    assert all(event["visibilidade"] == "compartilhado" for event in client_records)
+    assert api.get(f"/api/contracts/{alfa_id}/linha-do-tempo", headers=auth(horizon_client)).status_code == 404
+    invalid_document = api.post(f"/api/contracts/{alfa_id}/negociacoes", headers=auth(lawyer), json={
+        "occurred_on": "2026-12-01", "kind": "registro", "content": "Documento externo",
+        "visibility": "interno", "document_id": horizon_doc_id,
+    })
+    assert invalid_document.status_code == 422
+    created = api.post(f"/api/contracts/{alfa_id}/negociacoes", headers=auth(lawyer), json={
+        "occurred_on": "2026-12-01", "kind": "registro", "content": "Registro sintético",
+        "visibility": "interno", "document_id": alfa_doc_id,
+    })
+    assert created.status_code == 201, created.text
+    assert api.delete(f"/api/negociacoes/{created.json()['id']}", headers=auth(lawyer)).status_code == 204
+    with factory() as db:
+        assert db.get(NegotiationRecord, created.json()["id"]).archived_at is not None
+    assert api.delete(f"/api/documents/{alfa_doc_id}", headers=auth(lawyer)).status_code == 204
+    archived_doc_timeline = api.get(
+        f"/api/contracts/{alfa_id}/linha-do-tempo", headers=auth(lawyer)
+    ).json()
+    assert not any(event["id"] == f"doc-{alfa_doc_id}" for event in archived_doc_timeline["eventos"])
+    assert api.patch(f"/api/contracts/{teta_id}", headers=auth(lawyer), json={"stage": "encerrado"}).status_code == 200
+    assert api.patch(f"/api/contracts/{teta_id}", headers=auth(lawyer), json={"stage": "invalida"}).status_code == 422
+    audit = api.get(f"/api/auditoria?contract_id={teta_id}", headers=auth(lawyer)).json()
+    assert any(row["tipo"] == "etapa" and row["resumo"] == "Etapa: negociacao → encerrado" for row in audit)
+    with factory() as db:
+        from backend.app.agent import execute_tool
+
+        history = execute_tool(db, lawyer, "consultar_historico", {"contrato": "CT-AUR-001"})
+        assert history["negociacao"]
+        assert all(row["formalizado"] is False for row in history["negociacao"])
+        assert db.get(Contract, zeta_id).stage == "aguardando_formalizacao"
+    assert api.delete(f"/api/contracts/{zeta_id}", headers=auth(lawyer)).status_code == 204
+    assert api.get(f"/api/contracts/{zeta_id}/linha-do-tempo", headers=auth(lawyer)).status_code == 404
+    assert api.get("/api/valor", headers=auth(lawyer)).json()["contratos_monitorados"] == 10
 
 
 def test_legacy_sqlite_rebuild_preserves_contracts_and_document_foreign_key(tmp_path):

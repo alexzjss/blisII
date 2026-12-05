@@ -30,3 +30,12 @@ def test_create_tables_migrates_verification_for_existing_traces():
         assert "verification_json" in trace_columns
     finally:
         engine.dispose()
+
+
+def test_create_tables_creates_negotiation_records():
+    engine = create_engine("sqlite://")
+    try:
+        create_tables(engine)
+        assert "negotiation_records" in inspect(engine).get_table_names()
+    finally:
+        engine.dispose()

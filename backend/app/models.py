@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -228,3 +228,29 @@ class AuditEvent(Base):
     actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     data_json: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class NegotiationRecord(Base):
+    __tablename__ = "negotiation_records"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('proposta', 'reuniao', 'aprovacao', 'registro')",
+            name="ck_negotiation_records_kind",
+        ),
+        CheckConstraint(
+            "visibility IN ('interno', 'compartilhado')",
+            name="ck_negotiation_records_visibility",
+        ),
+        CheckConstraint("length(content) <= 2000", name="ck_negotiation_records_content_length"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contract_id: Mapped[int] = mapped_column(ForeignKey("contracts.id"), index=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    occurred_on: Mapped[object] = mapped_column(Date, nullable=False)
+    kind: Mapped[str] = mapped_column(String(20))
+    content: Mapped[str] = mapped_column(Text)
+    visibility: Mapped[str] = mapped_column(String(20))
+    document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id"), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    archived_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)

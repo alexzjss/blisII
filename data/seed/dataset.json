@@ -401,6 +401,7 @@
       "title": "Links de dados e telefonia",
       "start_date": "2026-02-01",
       "end_date": "2027-01-31",
+      "stage": "aguardando_formalizacao",
       "documents": [
         {
           "key": "zeta-contrato",
@@ -531,6 +532,7 @@
       "title": "Manutenção de equipamentos",
       "start_date": "2026-09-01",
       "end_date": "2027-08-31",
+      "stage": "negociacao",
       "documents": [
         {
           "key": "teta-contrato",
@@ -787,6 +789,29 @@
           ]
         }
       ]
+    }
+  ],
+  "negociacoes": [
+    {
+      "contract_code": "CT-AUR-001",
+      "occurred_on": "2026-10-20",
+      "kind": "proposta",
+      "content": "Fornecedor Alfa propôs ampliar o aviso de não renovação para 90 dias (minuta enviada por e-mail).",
+      "visibility": "compartilhado"
+    },
+    {
+      "contract_code": "CT-AUR-001",
+      "occurred_on": "2026-11-10",
+      "kind": "reuniao",
+      "content": "Reunião interna: escritório recomenda aceitar 60 dias e recusar 90.",
+      "visibility": "interno"
+    },
+    {
+      "contract_code": "CT-AUR-001",
+      "occurred_on": "2026-11-25",
+      "kind": "aprovacao",
+      "content": "Compras Aurora aprovou por e-mail o aditivo de 60 dias, pendente de assinatura.",
+      "visibility": "compartilhado"
     }
   ],
   "expected": {

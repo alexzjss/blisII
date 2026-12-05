@@ -1,6 +1,6 @@
 import unicodedata
 from datetime import date, datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, StringConstraints
@@ -19,6 +19,9 @@ Code = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 Title = Annotated[str, StringConstraints(strip_whitespace=True, max_length=240)]
 SupplierName = Annotated[str, StringConstraints(strip_whitespace=True, max_length=180)]
 editors = require_role("advogado", "admin")
+CONTRACT_STAGES = (
+    "cadastro", "negociacao", "aguardando_formalizacao", "vigente", "encerrado"
+)
 
 
 class ContractEdit(BaseModel):
@@ -27,6 +30,7 @@ class ContractEdit(BaseModel):
     supplier: SupplierName | None = None
     start_date: date | None = None
     end_date: date | None = None
+    stage: Literal["cadastro", "negociacao", "aguardando_formalizacao", "vigente", "encerrado"] | None = None
 
 
 def get_contract(db, user, contract_id, *, lock=False):
@@ -56,6 +60,7 @@ def _metadata(db, contract):
         "code": contract.code, "title": contract.title, "supplier": supplier.name if supplier else None,
         "start_date": contract.start_date.isoformat() if contract.start_date else None,
         "end_date": contract.end_date.isoformat() if contract.end_date else None,
+        "stage": contract.stage,
     }
 
 
@@ -93,6 +98,7 @@ def contratos_router(contract_detail):
         contract = Contract(
             company_id=company.id, code=code or _next_code(db, company), title=title or None,
             supplier_id=supplier_row.id if supplier_row else None, **start_end,
+            stage="vigente" if file else "cadastro",
             metadata_pending=pending if file else None,
             date_overrides=[key for key, value in start_end.items() if value],
         )
@@ -111,12 +117,23 @@ def contratos_router(contract_detail):
         contract = get_contract(db, user, contract_id, lock=True)
         before = _metadata(db, contract)
         fields = payload.model_dump(exclude_unset=True)
+        if "stage" in fields and fields["stage"] is None:
+            raise HTTPException(status_code=422, detail="Etapa inválida.")
         contract.metadata_pending = [key for key in contract.metadata_pending or [] if key not in fields]
         analysis_needed = False
+        stage_changed = False
         for key, value in fields.items():
             if key == "supplier":
                 supplier = supplier_by_name(db, value)
                 contract.supplier_id = supplier.id if supplier else None
+            elif key == "stage":
+                if value != contract.stage:
+                    old_stage = contract.stage
+                    contract.stage = value
+                    stage_changed = True
+                    _audit(db, user, "contract", contract.id, "etapa", {
+                        "de": old_stage, "para": value,
+                    })
             elif key == "code":
                 if value is None:
                     raise HTTPException(status_code=422, detail="Informe o código do contrato.")
@@ -129,8 +146,9 @@ def contratos_router(contract_detail):
                     analysis_needed = True
                 setattr(contract, key, value or None)
         _flush_contract(db, contract)
-        _audit(db, user, "contract", contract.id, "contrato_editado",
-               {"before": before, "after": _metadata(db, contract)})
+        if any(key != "stage" for key in fields) or not stage_changed:
+            _audit(db, user, "contract", contract.id, "contrato_editado",
+                   {"before": before, "after": _metadata(db, contract)})
         if analysis_needed:
             db.flush()
             _analyze_contract(db, contract)

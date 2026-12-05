@@ -102,8 +102,9 @@ def test_flagged_calculation_dependency_requires_correction_and_is_hidden_from_a
     portfolio = execute_tool(db, lawyer, "listar_carteira", {})
     assert next(row for row in portfolio if row["code"] == contract.code)["categorias"][category]["valor"] == {"dias": 30}
     history = execute_tool(db, lawyer, "consultar_historico", {"contrato": contract.code})
-    assert any(row.get("gap_reason") == worker.SECURITY_ALERT_REASON and row["valor"] is None for row in history)
-    assert not any(row["valor"] == notice.value_json for row in history)
+    assert any(row.get("gap_reason") == worker.SECURITY_ALERT_REASON and row["valor"] is None
+               for row in history["historico"])
+    assert not any(row["valor"] == notice.value_json for row in history["historico"])
 
     _login_lawyer(client, db)
     finding_url = f"/api/findings/{notice.id}"

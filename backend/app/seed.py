@@ -18,6 +18,7 @@ from .models import (
     DocumentFact,
     Finding,
     LawyerAssignment,
+    NegotiationRecord,
     Publication,
     Question,
     Review,
@@ -105,6 +106,7 @@ def reset_demo(db=None):
         db.query(AgentTrace).delete()
         db.query(Question).delete()
         db.query(AuditEvent).delete()
+        db.query(NegotiationRecord).delete()
         db.query(Publication).delete()
         db.query(Review).delete()
         db.query(Finding).delete()
@@ -146,6 +148,7 @@ def reset_demo(db=None):
                     title=entry["title"],
                     start_date=_iso(entry.get("start_date")),
                     end_date=_iso(entry.get("end_date")),
+                    stage=entry.get("stage", "vigente"),
                 )
                 db.add(row)
             else:
@@ -155,6 +158,7 @@ def reset_demo(db=None):
                 row.title = entry["title"]
                 row.start_date = _iso(entry.get("start_date"))
                 row.end_date = _iso(entry.get("end_date"))
+                row.stage = entry.get("stage", "vigente")
                 row.archived_at = None
                 row.date_overrides = None
                 row.metadata_pending = None
@@ -281,6 +285,33 @@ def reset_demo(db=None):
                                                    "contract_id": finding.contract_id},
                 ))
                 published_count += 1
+        contracts_by_code = {contract.code: contract for contract in contract_rows.values()}
+        for entry in dataset.get("negociacoes", []):
+            contract = contracts_by_code[entry["contract_code"]]
+            record = NegotiationRecord(
+                contract_id=contract.id,
+                company_id=contract.company_id,
+                author_id=lawyer.id,
+                occurred_on=_iso(entry["occurred_on"]),
+                kind=entry["kind"],
+                content=entry["content"],
+                visibility=entry["visibility"],
+            )
+            db.add(record)
+            db.flush()
+            db.add(AuditEvent(
+                entity="negotiation",
+                entity_id=record.id,
+                action="negociacao",
+                actor_id=lawyer.id,
+                data_json={
+                    "contract_id": contract.id,
+                    "company_id": contract.company_id,
+                    "kind": record.kind,
+                    "visibility": record.visibility,
+                    "content": record.content,
+                },
+            ))
         db.commit()
         return {
             "status": "ok",

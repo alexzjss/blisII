@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
-from . import agent, routes_recursos
+from . import agent, routes_painel, routes_recursos
 from .db import create_tables, get_db
 from .document_upload import enqueue_upload
 from .extraction import quote_range
@@ -173,6 +173,7 @@ def create_app(start_worker=True, initialize_db=True):
         return {
             "id": contract.id,
             "company_id": contract.company_id,
+            "stage": contract.stage,
             "code": contract.code,
             "supplier": supplier.name if supplier else "",
             "title": contract.title,
@@ -490,6 +491,7 @@ def create_app(start_worker=True, initialize_db=True):
         return agent.ask_agent(db, user, question, int(contract_id) if contract_id else None)
 
     api.include_router(routes_recursos.router)
+    api.include_router(routes_painel.router)
 
     @api.get("/api/contracts/{contract_id}/history")
     def contract_history(contract_id: int, db: Session = Depends(get_db),

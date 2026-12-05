@@ -754,6 +754,8 @@ def contract_comparacao(
 
 
 def _map_audit_tipo(entity: str, action: str) -> str:
+    if action in ("etapa", "negociacao", "negociacao_removida"):
+        return "negociacao" if action.startswith("negociacao") else "etapa"
     if action == "documento_removido":
         return action
     if action == "alerta_simulado":
@@ -777,6 +779,10 @@ def _map_audit_tipo(entity: str, action: str) -> str:
 
 def _audit_resumo(ev: AuditEvent, tipo: str, pub_by_id: dict[int, Publication]) -> str:
     data = ev.data_json or {}
+    if tipo == "etapa":
+        return f"Etapa: {data.get('de')} → {data.get('para')}"
+    if tipo == "negociacao":
+        return f"Registro de negociação ({data.get('kind', 'registro')})"
     if tipo == "upload":
         return f"Enviou documento {data.get('filename', '')}".strip()
     if tipo == "revisao":
