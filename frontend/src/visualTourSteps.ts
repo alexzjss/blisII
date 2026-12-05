@@ -11,15 +11,15 @@ type Step = {
   titulo: string;
   texto: string;
   acao?: (c: TourContext) => Promise<string | void>;
-  apresentar?: (c: TourContext, signal: AbortSignal) => Promise<void>;
+  apresentar?: (c: TourContext, signal: AbortSignal) => Promise<HTMLElement | void>;
 };
 const step = (data: Step) => ({
   ...data,
   async show(c: TourContext, signal: AbortSignal) {
     const route = data.rota(c);
     await waitFor(() => location.pathname + location.search === route ? document.querySelector("main") : null, signal, route);
-    await data.apresentar?.(c, signal);
-    return find(data.seletor, signal);
+    const presented = await data.apresentar?.(c, signal);
+    return presented ?? find(data.seletor, signal);
   },
 });
 const on = (route: string) => () => route;
@@ -83,15 +83,23 @@ export const tourSteps = [
     texto: "O assistente responde ao vivo com base no contrato autorizado. A resposta traz uma citação que pode ser aberta para conferência.",
     async apresentar(c, signal) {
       if (!document.querySelector(".assistant-sheet[open]")) (await find(".assistant-launcher", signal)).click();
-      if (!document.querySelector(".assistant-sheet[open] .message[data-trace]")) {
-        const input = await find(".assistant-sheet[open] .chat-input input", signal) as HTMLInputElement;
-        fill(input, "Qual é o prazo de aviso de não renovação do CT-AUR-001? Informe o número de dias e cite a fonte publicada.");
-        const button = await waitFor(() => document.querySelector<HTMLButtonElement>(".assistant-sheet[open] .chat-input button:not(:disabled)"), signal, "Enviar pergunta ao assistente");
-        button.click();
+      const replies = () => Array.from(document.querySelectorAll<HTMLElement>(
+        ".assistant-sheet[open] .message.assistant[data-trace], .assistant-sheet[open] .message.assistant:has(.chat-unavailable)",
+      ));
+      const prior = replies();
+      const verified = prior.find((answer) => c.trace != null && Number(answer.dataset.trace) === c.trace);
+      if (verified) return verified;
+      const input = await find(".assistant-sheet[open] .chat-input input", signal) as HTMLInputElement;
+      fill(input, "Qual é o prazo de aviso de não renovação do CT-AUR-001? Informe o número de dias e cite a fonte publicada.");
+      const button = await waitFor(() => document.querySelector<HTMLButtonElement>(".assistant-sheet[open] .chat-input button:not(:disabled)"), signal, "Enviar pergunta ao assistente");
+      button.click();
+      const answer = await waitFor(() => replies().find((reply) => !prior.includes(reply)) ?? null, signal, "Nova resposta do assistente", 90000);
+      if (answer.querySelector(".chat-unavailable")) throw new Error("O assistente está indisponível. Tente novamente.");
+      if (!answer.querySelector(".citation-chip") || !answer.textContent?.includes("30 dias") || !answer.textContent.includes("Resposta verificada")) {
+        throw new Error("A resposta não confirmou os 30 dias com verificação.");
       }
-      const answer = await waitFor(() => document.querySelector<HTMLElement>(".assistant-sheet[open] .message[data-trace]:has(.citation-chip)"), signal, "Resposta com fonte", 90000);
       c.trace = Number(answer.dataset.trace);
-      if (!answer.textContent?.includes("30 dias") || !answer.textContent.includes("Resposta verificada")) throw new Error("A resposta não confirmou os 30 dias com verificação.");
+      return answer;
     } }),
   step({ perfil: "aurora", rota: question, seletor: ".library-question",
     titulo: "Uma dúvida chega ao escritório",

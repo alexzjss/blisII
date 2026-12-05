@@ -74,6 +74,33 @@ reviewCase("a dúvida restaurada é aberta sem novo envio", async (page) => {
   assert.equal(sends, 0);
 });
 
+reviewCase("tentar novamente envia nova pergunta após resposta parcial ou indisponível", async (page) => {
+  let attempts = 0;
+  await page.route("**/api/agent/ask", async (route) => {
+    attempts++;
+    if (attempts === 1) return route.fulfill({ json: {
+      trace_id: 111, answer: "Resposta parcial", citations: [],
+      verificacao: { status: "parcial", frases_sem_fonte: [] },
+    } });
+    if (attempts === 2) return route.fulfill({ status: 503, json: { detail: "Indisponível" } });
+    return route.fulfill({ json: {
+      trace_id: 112, answer: "O prazo é de 30 dias [[fonte:1]].", trace: [],
+      citations: [{ id: "1", document_id: 1, document_title: "Contrato Alfa", page: 1, quote: "30 dias", quote_verified: true }],
+      verificacao: { status: "verificada", frases_total: 1, frases_sem_fonte: [] },
+    } });
+  });
+  await restoreStep(page, 4, { contract: 1 });
+  const retry = page.getByRole("button", { name: "Tentar novamente" });
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect(page.locator(".tour-error")).toContainText("indisponível");
+  await retry.click();
+  await expect(page.locator(".tour-card [data-tour-phase]")).toHaveAttribute("data-tour-phase", "ready", { timeout: 20000 });
+  assert.equal(attempts, 3);
+  const state = await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key)), storageKey);
+  assert.equal(state.data.trace, 112);
+});
+
 test("o roteiro visual percorre a carteira local sem intervenção depois do início", { skip: !origin, timeout: 240_000 }, async () => {
   assert.match(new URL(origin).hostname, /^(localhost|127\.0\.0\.1)$/);
   const browser = await chromium.launch();
