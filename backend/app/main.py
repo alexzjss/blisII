@@ -146,6 +146,9 @@ def create_app(start_worker=True, initialize_db=True):
                 contract_id=contract.id, run_id=latest_run.id
             ).all()
         } if latest_run else {}
+        notice_category = "aviso_nao_renovacao"
+        manual_notice = routes_datas_alertas.active_notice_override(db, contract.id)
+        notice_source = None
         rules = {}
         archived = archived_document_ids(db, contract.id)
         for category in ("renovacao", "aviso_nao_renovacao", "vigencia", "rescisao",
@@ -164,6 +167,11 @@ def create_app(start_worker=True, initialize_db=True):
                 "gap_reason": getattr(selected, "gap_reason", None),
                 "calculation": getattr(selected, "calculation_json", None),
             }
+            if category == notice_category:
+                notice_source = selected
+                if manual_notice:
+                    rules[category]["calculation"] = None
+                    rules[category]["ajuste_manual"] = routes_datas_alertas.date_override_metadata(*manual_notice)
         pending = any(
             category in ("renovacao", "aviso_nao_renovacao")
             and finding.status in ("aguardando_revisao", "revisao_necessaria")
@@ -179,6 +187,7 @@ def create_app(start_worker=True, initialize_db=True):
             )
             for category in latest_findings
         )
+        deadline = routes_datas_alertas.notice_deadline(notice_source, manual_notice)
         return {
             "id": contract.id,
             "company_id": contract.company_id,
@@ -189,10 +198,8 @@ def create_app(start_worker=True, initialize_db=True):
             "start_date": contract.start_date.isoformat() if contract.start_date else None,
             "end_date": contract.end_date.isoformat() if contract.end_date else None,
             "rules": rules,
-            "deadline": (
-                rules["aviso_nao_renovacao"]["calculation"]["resultado"]
-                if rules["aviso_nao_renovacao"]["calculation"] else None
-            ),
+            "deadline": deadline.isoformat() if deadline else None,
+            "deadline_origem": "manual" if manual_notice else "calculada",
             "last_change": max(
                 (p.published_at for p in publications.values() if p.published_at), default=None
             ),

@@ -11,7 +11,7 @@ from . import agent
 from .db import get_db
 from .models import Company, Contract, Document, Publication, Question, Supplier, User
 from .routes_contratos import get_contract
-from .routes_datas_alertas import active_dates, alert_configs, deadline_origin, effective_config, notice_deadline
+from .routes_datas_alertas import active_notice_override, alert_configs, deadline_origin, effective_config, notice_deadline
 from .routes_recursos import _current_publications, _format_rule_value, _today
 from .security import (
     archived_document_ids,
@@ -172,8 +172,7 @@ def _render_ics(
     for contract in contracts:
         pubs = _current_publications(db, contract.id)
         aviso_pub = pubs.get("aviso_nao_renovacao")
-        manual = next(((row, name) for row, name in active_dates(db, contract.id)
-                       if row.campo == "data_limite_aviso"), None)
+        manual = active_notice_override(db, contract.id)
         data_limite = notice_deadline(aviso_pub, manual)
         if data_limite is None:
             continue

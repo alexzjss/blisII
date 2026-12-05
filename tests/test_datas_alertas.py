@@ -1,7 +1,9 @@
+import io
 from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 from backend.app.agent import execute_tool
 from backend.app.models import AlertConfig, AnalysisRun, AuditEvent, Company, Contract, DateOverride, Finding, User
@@ -58,6 +60,14 @@ def test_date_override_visibility_replacement_revocation_and_agent(seeded_api):
         assert (manual["origem"], manual["autor"], manual["data_limite"]) == ("manual", "Dra. Helena Prado", "2026-12-25")
         assert manual["justificativa"] == _payload()["justificativa"]
         assert "DTSTART;VALUE=DATE:20261225" in aurora.get(ics_path).text
+        portfolio = aurora.get(f"/api/companies/{manual['empresa_id']}/contracts").json()
+        entry = next(row for row in portfolio if row["id"] == contract_id)
+        assert (entry["deadline"], entry["deadline_origem"]) == ("2026-12-25", "manual")
+        assert entry["rules"]["aviso_nao_renovacao"]["calculation"] is None
+        report = aurora.get(f"/api/contracts/{contract_id}/relatorio.pdf")
+        pdf_text = " ".join(page.extract_text() for page in PdfReader(io.BytesIO(report.content)).pages)
+        assert "2026-12-25 (manual)" in pdf_text and "Ajuste manual por Dra. Helena Prado" in pdf_text
+        assert f"= {original['data_limite']}" not in pdf_text
         with factory() as db:
             user = db.query(User).filter_by(email="compras@aurora.demo").one()
             result = execute_tool(db, user, "consultar_regra", {"contrato": "CT-AUR-001", "categoria": "aviso_nao_renovacao"})

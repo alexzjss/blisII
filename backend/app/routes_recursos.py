@@ -33,7 +33,7 @@ from .models import (
     User,
 )
 from .resolver import CATEGORIES, _evidence as resolver_evidence, resolve
-from .routes_datas_alertas import active_dates, alert_items, deadline_origin, notice_deadline
+from .routes_datas_alertas import active_dates, active_notice_override, alert_items, deadline_origin, notice_deadline
 from .security import archived_document_ids, assigned_company_ids, exclude_archived_sources, get_current_user, require_role
 
 router = APIRouter()
@@ -370,6 +370,7 @@ def _build_contract_pdf(
     publications: dict[str, Publication],
     documents: list[Document],
     hoje: date,
+    manual_notice=None,
 ) -> bytes:
     buffer = io.BytesIO()
     visible_document_ids = {str(document.id) for document in documents}
@@ -421,9 +422,10 @@ def _build_contract_pdf(
     ]
 
     aviso_pub = publications.get("aviso_nao_renovacao")
-    deadline_str = None
-    if aviso_pub and isinstance(aviso_pub.calculation_json, dict):
-        deadline_str = aviso_pub.calculation_json.get("resultado")
+    deadline = notice_deadline(aviso_pub, manual_notice)
+    deadline_str = deadline.isoformat() if deadline else "Sem data calculada"
+    if manual_notice:
+        deadline_str += " (manual)"
 
     meta_rows = [
         ["Empresa", company_name, "Fornecedor", supplier_name],
@@ -432,7 +434,7 @@ def _build_contract_pdf(
             f"{contract.start_date.isoformat() if contract.start_date else '-'} a "
             f"{contract.end_date.isoformat() if contract.end_date else '-'}",
             "Data-limite aviso",
-            deadline_str or "Sem data calculada",
+            deadline_str,
         ],
         ["Data do relatório", hoje.isoformat(), "Regras publicadas", str(len(publications))],
     ]
@@ -450,6 +452,9 @@ def _build_contract_pdf(
         ])
     )
     story.append(meta_table)
+    if manual_notice:
+        origin = deadline_origin(manual_notice)
+        story.append(Paragraph(escape(f"Ajuste manual por {origin['autor']}: {origin['justificativa']}"), body_style))
 
     story.append(Paragraph("Regras Publicadas e Evidências Literais", h2_style))
     if not publications:
@@ -462,7 +467,9 @@ def _build_contract_pdf(
             label = CATEGORY_LABELS.get(category, category)
             val_text = _format_rule_value(category, pub.value_json)
             story.append(Paragraph(f"<b>{escape(label)}:</b> {escape(val_text)}", body_style))
-            if pub.calculation_json and pub.calculation_json.get("resultado"):
+            if (not manual_notice or category != "aviso_nao_renovacao") and (
+                isinstance(pub.calculation_json, dict) and pub.calculation_json.get("resultado")
+            ):
                 calc = pub.calculation_json
                 story.append(
                     Paragraph(
@@ -571,6 +578,7 @@ def contract_relatorio_pdf(
         publications=publications,
         documents=visible_docs,
         hoje=_today(),
+        manual_notice=active_notice_override(db, contract.id),
     )
     safe_code = re.sub(r"[^A-Za-z0-9._-]", "_", contract.code)
     return StreamingResponse(

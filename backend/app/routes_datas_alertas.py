@@ -59,6 +59,13 @@ def active_dates(db, contract_id):
     ).order_by(DateOverride.created_at.desc(), DateOverride.id.desc()).all()
 
 
+def active_notice_override(db, contract_id):
+    return db.query(DateOverride, User.name).join(User, User.id == DateOverride.author_id).filter(
+        DateOverride.contract_id == contract_id, DateOverride.campo == "data_limite_aviso",
+        DateOverride.revoked_at.is_(None),
+    ).first()
+
+
 def notice_deadline(publication, manual):
     if manual:
         return manual[0].valor
