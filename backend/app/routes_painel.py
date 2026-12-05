@@ -113,11 +113,16 @@ def painel(
             Finding.status.in_(("aguardando_revisao", "revisao_necessaria")),
         ).all()
         for finding in findings:
+            docs_ids = sorted({
+                int(item["document_id"]) for item in finding.evidence_json or []
+                if isinstance(item, dict) and str(item.get("document_id", "")).isdigit()
+            })
             pending.append((3, -(finding.created_at.timestamp() if finding.created_at else 0), {
                 "tipo": "revisao", "contrato_id": contract.id, "codigo": contract.code,
                 "empresa": companies[contract.company_id].name,
                 "resumo": f"{finding.category}: {finding.gap_reason or finding.status}",
                 "criado_em": _when(finding.created_at), "link": f"/contratos/{contract.id}",
+                "_documentos": docs_ids or [f"contrato:{contract.id}"],
             }))
     next_by_company = {}
     for item in prazos:
@@ -130,6 +135,11 @@ def painel(
         revisions = sum(
             1 for item in pending if item[2]["tipo"] == "revisao" and item[2]["empresa"] == company.name
         )
+        pending_documents = len({
+            doc_id for item in pending
+            if item[2]["tipo"] == "revisao" and item[2]["empresa"] == company.name
+            for doc_id in item[2]["_documentos"]
+        })
         open_questions = sum(1 for q in questions if q.company_id == cid and (
             q.contract_id is None or q.contract_id in by_id
         ))
@@ -137,7 +147,8 @@ def painel(
         deadline = next_by_company.get(cid)
         result_companies.append({
             "id": cid, "nome": company.name, "contratos": len(company_contracts),
-            "revisoes_pendentes": revisions, "duvidas_abertas": open_questions,
+            "revisoes_pendentes": revisions, "documentos_pendentes": pending_documents,
+            "duvidas_abertas": open_questions,
             "prazos": counts[cid], "alertas_seguranca": alert_count,
             "proximo_prazo": ({
                 "contrato_id": deadline["contract_id"], "codigo": deadline["code"],
@@ -180,7 +191,7 @@ def painel(
     pending.sort(key=lambda row: (row[0], row[1]))
     return {
         "empresas": result_companies,
-        "pendencias": [row[2] for row in pending[:10]],
+        "pendencias": [{k: v for k, v in row[2].items() if k != "_documentos"} for row in pending[:10]],
         "atividades": activities,
     }
 

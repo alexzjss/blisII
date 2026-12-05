@@ -45,7 +45,7 @@ function CompanyCard({ company }: { company: CompanyOverview }) {
     <h3>{company.nome}</h3>
     <dl className="overview-counts">
       {[
-        ["Contratos", company.contratos], ["Revisões pendentes", company.revisoes_pendentes],
+        ["Contratos", company.contratos], ["Documentos em revisão", company.documentos_pendentes ?? company.revisoes_pendentes],
         ["Dúvidas abertas", company.duvidas_abertas], ["Alertas de segurança", company.alertas_seguranca],
       ].map(([label, count]) => <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}
     </dl>
@@ -103,7 +103,7 @@ export default function OverviewPage({ user }: { user: User }) {
     return matches?.length === 1 ? matches[0].id : undefined;
   }
   const rows = portfolio.data?.rows || [];
-  const revisions = data?.empresas.reduce((sum, company) => sum + company.revisoes_pendentes, 0);
+  const revisions = data?.empresas.reduce((sum, company) => sum + (company.documentos_pendentes ?? company.revisoes_pendentes), 0);
   const questions = data?.empresas.reduce((sum, company) => sum + company.duvidas_abertas, 0);
   const countWithSource = rows.filter((row) => Object.keys(categoryNames).some((name) => row.rules[name]?.evidence_count > 0)).length;
   const countWithoutGap = rows.filter((row) => Object.keys(categoryNames).every((name) => row.rules[name]?.evidence_count > 0 && !row.rules[name]?.gap_reason)).length;
@@ -116,7 +116,7 @@ export default function OverviewPage({ user }: { user: User }) {
     <section className="welcome-hero">
       <div>
         <p>Olá, <strong>{user.name}</strong> <span>· Início</span></p>
-        <h1>{revisions && user.role !== "admin" ? <>{revisions} {revisions === 1 ? "achado espera" : "achados esperam"}<br /> a sua <em>revisão</em></> : <>Sua carteira, <em>em contexto.</em></>}</h1>
+        <h1>{revisions && user.role !== "admin" ? <>{revisions} {revisions === 1 ? "documento espera" : "documentos esperam"}<br /> a sua <em>revisão</em></> : <>Sua carteira, <em>em contexto.</em></>}</h1>
         <div className="hero-actions">
           <Link className="btn btn-primary" to={revisions && user.role !== "admin" ? "/revisoes" : "/contratos"}>{revisions && user.role !== "admin" ? "Revisar agora" : "Abrir contratos"} <ArrowRight size={16} /></Link>
           <Link className="btn btn-outline" to="/chat"><Sparkles size={16} /> Perguntar ao Klauz</Link>
